@@ -658,8 +658,14 @@ async def list_runs(request: Request, status: str | None = None, limit: int = 50
             summary['runId'] = inst.get('businessKey') or summary['runId']
             summaries.append(summary)
 
-    # Include pending runs not yet visible in SonataFlow
+    # Include pending runs not yet visible in SonataFlow. The engine can index a
+    # run before the BFF has its instance id (the start call is still in
+    # flight, or its reply was lost), so match on the run id as well: the
+    # indexed row is the accurate one and a run must be listed once.
+    indexed_run_ids = {summary['runId'] for summary in summaries}
     for pr in _pending_runs.values():
+        if pr["run_id"] in indexed_run_ids:
+            continue
         if not pr.get("sonataflow_id") or (pr.get("sonataflow_id") and _sonataflow and pr["sonataflow_id"] not in sf_ids_in_list):
             summaries.append(_pending_run_summary(pr))
 

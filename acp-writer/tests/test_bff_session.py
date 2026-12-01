@@ -128,6 +128,42 @@ async def test_run_list_shows_a_started_run_through_the_real_workflow_client(con
     assert other.get('/api/v1/runs').json() == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('pending_status', ['starting', 'error'])
+async def test_run_list_shows_one_row_when_the_engine_indexes_a_run_before_the_bff_has_its_id(
+        context, monkeypatch, pending_status):
+    """A run the engine already shows is listed once, from the engine.
+
+    The start call can still be in flight ('starting'), or its reply can be
+    lost after the engine created the run ('error'). Either way the pending
+    record has no instance id yet, and must not add a second, staler row.
+    """
+    store, browser = context
+    bundle = {'resourceType': 'Bundle', 'entry': [{'resource': {'resourceType': 'Patient', 'id': 'synthetic'}}]}
+    run = await bff._create_patient_run(bundle, 'synthetic', 'https://ehr.example/fhir/R4/')
+    run_id = run['runId']
+    assert bff._pending_runs[run_id]['sonataflow_id'] is None
+    bff._pending_runs[run_id]['status'] = pending_status
+    monkeypatch.setattr(bff, '_sonataflow', _workflow_engine([{
+        'id': '5d1f0c1e-0000-4000-8000-000000000001', 'businessKey': run_id, 'state': 'ACTIVE',
+        'start': '2026-01-01T00:00:00Z', 'end': None, 'variables': {'workflowdata': {}},
+    }]))
+    client, _ = browser('synthetic')
+    listed = client.get('/api/v1/runs').json()
+    assert [(item['runId'], item['status']) for item in listed] == [(run_id, 'running')]
+
+
+@pytest.mark.asyncio
+async def test_run_list_still_shows_a_pending_run_the_engine_has_not_indexed(context, monkeypatch):
+    store, browser = context
+    bundle = {'resourceType': 'Bundle', 'entry': [{'resource': {'resourceType': 'Patient', 'id': 'synthetic'}}]}
+    run = await bff._create_patient_run(bundle, 'synthetic', 'https://ehr.example/fhir/R4/')
+    monkeypatch.setattr(bff, '_sonataflow', _workflow_engine([]))
+    client, _ = browser('synthetic')
+    listed = client.get('/api/v1/runs').json()
+    assert [(item['runId'], item['status']) for item in listed] == [(run['runId'], 'starting')]
+
+
 def test_careplan_scope_uses_recorded_patient_and_issuer_not_caller_filters(context, monkeypatch):
     _, browser = context
     client, _ = browser('synthetic')

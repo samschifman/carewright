@@ -204,7 +204,9 @@ def map_to_run_summary(instance: dict) -> dict[str, Any]:
     write_result = data.get("writeResult", {})
     start_date = instance.get("startDate") or data.get("created_at", "")
     return {
-        "runId": instance["id"],
+        # Runs are addressed by business key; instances started without one
+        # (legacy) fall back to the engine's instance id.
+        "runId": instance.get("businessKey") or instance["id"],
         "status": _STATE_TO_RUN_STATUS.get(current_state, "running"),
         "patientName": patient_name,
         "patientReference": patient_ref,
@@ -272,7 +274,7 @@ def map_to_run_detail(instance: dict) -> dict[str, Any]:
 _GRAPHQL_LIST = """
 query {
   ProcessInstances(where: {processId: {equal: "%s"}}, orderBy: {start: DESC}) {
-    id state start end variables
+    id state start end variables businessKey
   }
 }
 """ % WORKFLOW_NAME
@@ -302,6 +304,9 @@ def _graphql_to_instance(pi: dict) -> dict:
         variables = _json.loads(variables)
     return {
         "id": pi["id"],
+        # The business key is the run id the browser and the run metadata use;
+        # "id" is the engine's own instance id. Callers need both.
+        "businessKey": pi.get("businessKey") or None,
         "status": pi["state"],
         "startDate": pi.get("start", ""),
         "endDate": pi.get("end", ""),

@@ -49,7 +49,6 @@ spec:
     modelCardURL: ""
     reviewer:
       display: Demo Clinician
-      reference: Practitioner/demo-clinician
       identifierSystem: ""
       identifierValue: ""
   patientData:
@@ -71,9 +70,13 @@ spec:
   fhirServer:
     image: quay.io/carewright/acp-writer-fhir-srv:latest
     pythonPath: /app/src
+    extraEnv:
+      ACP_WRITE_TARGET_ISSUERS: https://ehr.example.test/fhir/R4/
   bff:
     image: quay.io/carewright/acp-writer-bff:latest
     pythonPath: /app/src
+    extraEnv:
+      ACP_WRITE_TARGET_ISSUERS: https://ehr.example.test/fhir/R4/
   ui:
     image: quay.io/carewright/acp-writer-ui:latest
   mcp:

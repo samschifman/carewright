@@ -2,6 +2,7 @@ import type {
   CarePlanDetail,
   CarePlanSummary,
   CarePlanView,
+  ReviewFinding,
   RunDetail,
   RunSummary,
   SystemHealth,
@@ -17,7 +18,12 @@ const patient = {
   patientReference: "Patient/ada",
   conditions: [{ display: "Type 2 diabetes mellitus", code: "44054006", system: "http://snomed.info/sct" }],
   medications: [{ display: "Metformin 500 MG" }],
-  allergies: [{ display: "Penicillin" }],
+  allergies: [{
+    display: "Penicillin",
+    criticality: "high",
+    reactions: ["Anaphylaxis"],
+  }],
+  allergyStatus: "recorded" as const,
   observations: [{ display: "HbA1c 8.2%" }],
 };
 
@@ -47,6 +53,17 @@ export const carePlanView: CarePlanView = {
     },
     { id: "a2", description: "HbA1c recheck in 3 months", goalId: "g1" },
   ],
+  safetyReview: {
+    allergies: [{
+      id: "allergy-1",
+      display: "Penicillin",
+      criticality: "high",
+      reactions: ["Anaphylaxis"],
+      assessment: "conflict",
+      rationale: "Overlaps an activity",
+      affectedActivityIds: ["a1"],
+    }],
+  },
   conflicts: [
     {
       id: "c1",
@@ -72,6 +89,24 @@ export const carePlanView: CarePlanView = {
   fhirBundle: { resourceType: "Bundle", type: "transaction", entry: [] },
 };
 
+export const advisoryFinding: ReviewFinding = {
+  id: "0f1e2d3c4b5a6978",
+  severity: "advisory",
+  source: "guideline",
+  code: "text-match",
+  message: "A guideline was applied by matching the patient's condition text.",
+  detail: ["Text matching cannot check the guideline's population limits."],
+};
+
+export const blockingFinding: ReviewFinding = {
+  id: "8f7e6d5c4b3a2910",
+  severity: "blocking",
+  source: "structure",
+  code: "invalid",
+  message: "The care-plan bundle has a structural problem and cannot be approved.",
+  detail: ["Bundle type must be 'transaction'"],
+};
+
 export const runRunning: RunDetail = {
   runId: "run-123",
   status: "running",
@@ -91,6 +126,7 @@ export const runRunning: RunDetail = {
   currentSteps: ["execute_dmn"],
   awaitingReview: null,
   carePlan: null,
+  reviewFindings: [],
   reviewIteration: 0,
   previousFeedback: null,
   createdAt: "2026-08-19T15:00:00Z",
@@ -112,6 +148,25 @@ export const runAwaitingReview: RunDetail = {
   carePlan: carePlanView,
   reviewIteration: 0,
   previousFeedback: null,
+  reviewFindings: [advisoryFinding],
+};
+
+export const runNoAllergies: RunDetail = {
+  ...runRunning,
+  patient: { ...patient, allergies: [], allergyStatus: "none-recorded" },
+};
+
+export const runAllergiesUnavailable: RunDetail = {
+  ...runRunning,
+  patient: { ...patient, allergies: [], allergyStatus: "unavailable" },
+};
+
+export const runBlockedWithoutCarePlan: RunDetail = {
+  ...runRunning,
+  status: "awaiting_careplan_review",
+  awaitingReview: "careplan",
+  carePlan: null,
+  reviewFindings: [blockingFinding],
 };
 
 export const runCompleted: RunDetail = {

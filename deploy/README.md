@@ -454,7 +454,7 @@ OpenShell enforcement covers the 9 sandboxes (5 acp-writer, 4 cpg-ingester). UI,
 
 ## Loading Published Artifacts
 
-After cpg-ingester publishes artifacts (DMN models, recommendations, guideline metadata) to MinIO, they must be loaded into acp-writer before care plan generation can use them. The delivery/notification flow is not yet wired; use the temporary helper:
+After cpg-ingester publishes artifacts (DMN models, recommendations, guideline metadata) to MinIO, they must be loaded into acp-writer before care plan generation can use them. When `ACP_WRITER_BFF_URL` is set, the SonataFlow orchestrator notifies the writer after delivery and the writer registers the artifacts itself; failures appear as run warnings and leave the published artifacts in place. The helper below remains useful to load a published CPG manually, to recover from a failed notification, or in environments without the notification step:
 
 ```bash
 ./deploy/load-published-artifacts.sh --config deploy/config/cluster.env <cpg-id>
@@ -464,6 +464,7 @@ After cpg-ingester publishes artifacts (DMN models, recommendations, guideline m
 ```
 
 This loads the guideline metadata, recommendations (into the vector store), and DMN models (into the decision engine) from `cpg-artifacts/published/<cpg-id>/` in MinIO.
+Object keys use only `/`-separated segments of `[A-Za-z0-9][A-Za-z0-9._-]*`: the CPG id must match `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`, metadata and recommendations are `metadata.json` / `recommendations.json`, DMN models are `dmn/<slug>-<12-hex>.dmn`, automation templates are `bpmn/<template-id>/<version>.*`, and uploaded documents are `uploads/<upload-id>/<safe-file-name>`.
 The supplied CPG id is sent as the DMN models' `source_cpg`. If a model id is already owned by a different CPG, the decision engine rejects the upload with HTTP 409 unless `--replace` is supplied. The loader stops on any non-2xx response and reports the number of DMN models that were successfully loaded.
 
 Run the cluster-free loader tests with `bash deploy/tests/test-load-published-artifacts.sh`.
@@ -483,7 +484,7 @@ The deploy scripts apply these automatically (`cpgingester-props.yaml` and `acpw
 - OpenShell has no native K8s Secret mounting. Secrets are passed via `--env` at sandbox creation.
 - The MaaS ExternalName service (`maas-model-*-backend:443`) does not work from pods (TLS/SNI failure). All traffic uses the MaaS gateway URL.
 - `etcd` encryption at rest is not verified for this cluster. K8s Secrets may be stored in plaintext.
-- **Delivery/notification not wired:** cpg-ingester publishes artifacts to MinIO but does not notify acp-writer. Use `deploy/load-published-artifacts.sh` as a stopgap.
+- **Notification depends on `ACP_WRITER_BFF_URL`:** when it is unset, cpg-ingester publishes artifacts to MinIO without notifying acp-writer. Use `deploy/load-published-artifacts.sh` in that case; a failed notification is reported as a run warning and does not fail delivery.
 - **quay.io push secret required:** BuildConfigs push to `quay.io/carewright` and require a `carewright-quay-push-secret` in the namespace. This must be created before running `setup-images.sh`.
 
 ## Test Coverage

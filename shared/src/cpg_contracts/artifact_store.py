@@ -14,6 +14,8 @@ import json
 import logging
 import os
 
+from cpg_contracts.artifact_paths import validate_object_key
+
 logger = logging.getLogger(__name__)
 
 _BUCKET_ARTIFACTS = "cpg-artifacts"
@@ -96,6 +98,7 @@ class ArtifactStore:
 
     def put(self, key: str, data: dict | list) -> str:
         """Store a JSON artifact. Returns a qualified ref: 'bucket:key'."""
+        validate_object_key(key)
         self._put_bytes(key, json.dumps(data).encode(), "application/json")
         ref = f"{self.bucket}:{key}"
         logger.debug("Stored artifact: %s", ref)
@@ -119,6 +122,7 @@ class ArtifactStore:
 
     def put_raw(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> str:
         """Store raw bytes. Returns a qualified ref: 'bucket:key'."""
+        validate_object_key(key)
         self._put_bytes(key, data, content_type)
         return f"{self.bucket}:{key}"
 

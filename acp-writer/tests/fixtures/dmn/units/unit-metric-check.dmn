@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20211108/MODEL/"
+             xmlns:acp="https://redhat.com/cpg-to-acp/dmn"
+             id="unit-metric-check"
+             name="Unit Metric Check"
+             namespace="https://redhat.com/cpg-to-acp/dmn/unit-metric-check">
+  <inputData id="input_metric" name="Metric Value">
+    <extensionElements>
+      <acp:unit code="mm[Hg]"/>
+    </extensionElements>
+    <variable id="var_metric" name="Metric Value" typeRef="number"/>
+  </inputData>
+  <decision id="decision_metric_band" name="Metric Band">
+    <variable id="var_metric_band" name="Metric Band" typeRef="string"/>
+    <informationRequirement id="ir_metric"><requiredInput href="#input_metric"/></informationRequirement>
+    <decisionTable id="dt_metric_band" hitPolicy="UNIQUE" preferredOrientation="Rule-as-Row">
+      <input id="input_column_metric">
+        <inputExpression id="expression_metric" typeRef="number"><text><![CDATA[Metric Value]]></text></inputExpression>
+      </input>
+      <output id="output_band" name="Band" typeRef="string"/>
+      <rule id="rule_1">
+        <inputEntry id="r1i"><text><![CDATA[>= 120]]></text></inputEntry>
+        <outputEntry id="r1o"><text><![CDATA["high"]]></text></outputEntry>
+      </rule>
+      <rule id="rule_2">
+        <inputEntry id="r2i"><text><![CDATA[< 120]]></text></inputEntry>
+        <outputEntry id="r2o"><text><![CDATA["normal"]]></text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

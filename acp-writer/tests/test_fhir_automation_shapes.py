@@ -12,7 +12,15 @@ from acp_writer.planning_brief import ActivityType, PlanActivity, PlanningBrief
 from acp_writer.services.ai_transparency import ACP_EXT_BASE, apply_approval_transition
 from acp_writer.services.bff import _extract_view_from_bundle
 from acp_writer.services.reviewer import ReviewerContext
-from acp_writer.validators.fhir_bundle_builder import build_fhir_bundle
+from acp_writer.validators.fhir_bundle_builder import build_fhir_bundle as _raw_build_fhir_bundle
+
+
+def build_fhir_bundle(brief, **kwargs):
+    kwargs.setdefault("patient_demographics", {
+        "id": "example",
+        "identifiers": [{"system": "http://hospital.example/mrn", "value": "MRN-1"}],
+    })
+    return _raw_build_fhir_bundle(brief, **kwargs)
 from acp_writer.validators.fhir_syntax import validate_fhir_bundle
 
 

@@ -53,6 +53,10 @@ def recommendation_retriever(state: CarePlanComposerState, *, vector_store: Any)
 
     cpg_ids = [cpg.get("cpg_id") for cpg in applicable_cpgs if cpg.get("cpg_id")]
 
+    if not cpg_ids:
+        logger.info("No applicable guideline — no recommendations retrieved")
+        return {"recommendations": []}
+
     query = _build_search_query(condition_codes, dmn_results)
     logger.info('Search query (details redacted)')
 
@@ -64,14 +68,6 @@ def recommendation_retriever(state: CarePlanComposerState, *, vector_store: Any)
             top_k=20,
             source_cpg=cpg_id,
         )
-        response = vector_store.search(request)
-        for result in response.results:
-            rec = vector_store.get(result.recommendation.id)
-            if rec:
-                all_recs.append(rec.model_dump(mode="json"))
-
-    if not cpg_ids:
-        request = RecommendationSearchRequest(query=query, top_k=20)
         response = vector_store.search(request)
         for result in response.results:
             rec = vector_store.get(result.recommendation.id)

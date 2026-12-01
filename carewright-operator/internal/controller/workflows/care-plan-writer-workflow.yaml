@@ -169,6 +169,7 @@ spec:
               dmn_results: "${ .dmnData.dmn_results }"
               recommendations_ref: "${ .recData.recommendations_ref }"
               applicable_cpgs: "${ .guidelineData.applicable_cpgs }"
+              guideline_selection: "${ .guidelineData.guideline_selection }"
               # Clinician feedback from a prior care-plan review round. Empty on
               # the first pass; on a request_changes loop it seeds the composer's
               # reviewer feedback so goals/activities are actually revised.
@@ -217,6 +218,7 @@ spec:
               # (issue #169 F2). Null when prompt capture is disabled.
               prompts_ref: "${ .composerData.prompts_ref }"
               patient_demographics: "${ .patientData.patient_demographics }"
+              patient_in_destination: "${ .patient_in_destination }"
               fhir_review_feedback: "${ .fhirReviewFeedback }"
         eventRef: generateDone
         eventDataFilter:

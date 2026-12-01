@@ -10,7 +10,11 @@ import logging
 from acp_writer.output import write_artifact
 from acp_writer.planning_brief import PlanningBrief
 from acp_writer.state import CarePlanComposerState
-from acp_writer.validators.fhir_bundle_builder import build_fhir_bundle
+from acp_writer.validators.fhir_bundle_builder import (
+    build_fhir_bundle,
+    destination_patient_id,
+    patient_identifiers,
+)
 from cpg_contracts.tracing import trace_safe
 
 logger = logging.getLogger(__name__)
@@ -60,12 +64,22 @@ def fhir_bundle_generator(state: CarePlanComposerState) -> dict:
         if prompt:
             prompts[label] = prompt
 
+    demographics = state.get("patient_demographics")
+    requested_destination = bool(state.get("patient_in_destination"))
+    literal = requested_destination and destination_patient_id(demographics) is not None
+    generation_error = None
+    if requested_destination and not literal:
+        generation_error = "patient-id-missing"
+    elif not literal and not patient_identifiers(demographics):
+        generation_error = "patient-unidentifiable"
+
     bundle = build_fhir_bundle(
         brief,
-        patient_demographics=state.get("patient_demographics"),
+        patient_demographics=demographics,
         model_id=state.get("llm_model"),
         prompts=prompts,
         careplan_id=state.get("careplan_id"),
+        patient_in_destination=literal,
     )
 
     resource_types: dict[str, int] = {}
@@ -83,4 +97,6 @@ def fhir_bundle_generator(state: CarePlanComposerState) -> dict:
             brief.model_dump(mode="json", exclude_none=True),
         )
 
+    if generation_error:
+        return {"fhir_bundle": bundle, "fhir_generation_error": generation_error}
     return {"fhir_bundle": bundle}

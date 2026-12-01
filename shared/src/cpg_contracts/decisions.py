@@ -75,6 +75,10 @@ class Extraction(BaseModel):
             or not isinstance(params["threshold"], (int, float))
         ):
             raise ValueError("threshold must be numeric and not boolean")
+        if "unit" in params and (
+            not isinstance(params["unit"], str) or not params["unit"].strip()
+        ):
+            raise ValueError("unit must be a non-empty string")
         for key in ("duration", "window"):
             if key in params and (
                 not isinstance(params[key], str) or not _DURATION_RE.fullmatch(params[key])
@@ -102,6 +106,8 @@ class DecisionVariable(BaseModel):
     Populated by cpg-ingester during DMN generation (see GitHub #85).
     acp-writer uses these to map DMN inputs to FHIR patient data.
     """
+    unit: str | None = None
+    """Declared UCUM unit for this input (``<acp:unit code="..."/>``)."""
 
 
 class DecisionModelSummary(BaseModel):

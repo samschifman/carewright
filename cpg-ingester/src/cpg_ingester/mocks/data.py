@@ -8,6 +8,7 @@ from typing import Any
 import mlflow
 
 from cpg_ingester.artifact_id import make_artifact_id
+from cpg_ingester.nodes.delivery import _dmn_object_filename
 
 SECTION_MAP = [
     {"heading": "1. Introduction", "page_start": 1, "page_end": 5, "classification": "background"},
@@ -179,8 +180,8 @@ DELIVERY_STATUS: dict[str, Any] = {
     "artifact_location": "cpg-artifacts:published/SYN-HTN-2026-001",
     "artifacts": [
         {"type": "metadata", "ref": "cpg-artifacts:published/SYN-HTN-2026-001/metadata.json", "cpg_id": "SYN-HTN-2026-001"},
-        {"type": "dmn", "ref": "cpg-artifacts:published/SYN-HTN-2026-001/dmn/Blood Pressure Treatment Threshold.dmn", "name": "Blood Pressure Treatment Threshold", "artifact_id": make_artifact_id(_CPG_ID, "dmn", "Blood Pressure Treatment Threshold", "3. Blood Pressure Thresholds")},
-        {"type": "dmn", "ref": "cpg-artifacts:published/SYN-HTN-2026-001/dmn/Monitoring Frequency.dmn", "name": "Monitoring Frequency", "artifact_id": make_artifact_id(_CPG_ID, "dmn", "Monitoring Frequency", "6. Monitoring and Follow-up")},
+        {"type": "dmn", "ref": f"cpg-artifacts:published/SYN-HTN-2026-001/dmn/{_dmn_object_filename('Blood Pressure Treatment Threshold', '3. Blood Pressure Thresholds')}", "name": "Blood Pressure Treatment Threshold", "artifact_id": make_artifact_id(_CPG_ID, "dmn", "Blood Pressure Treatment Threshold", "3. Blood Pressure Thresholds")},
+        {"type": "dmn", "ref": f"cpg-artifacts:published/SYN-HTN-2026-001/dmn/{_dmn_object_filename('Monitoring Frequency', '6. Monitoring and Follow-up')}", "name": "Monitoring Frequency", "artifact_id": make_artifact_id(_CPG_ID, "dmn", "Monitoring Frequency", "6. Monitoring and Follow-up")},
         {"type": "recommendations", "ref": "cpg-artifacts:published/SYN-HTN-2026-001/recommendations.json", "count": 3},
     ],
     "errors": [],

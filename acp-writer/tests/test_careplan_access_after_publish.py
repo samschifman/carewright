@@ -1,8 +1,7 @@
 """The clinician who approves a plan can open it; nobody else's session can.
 
 These tests use output from the real bundle builder and the real approved
-write path. The builder's CarePlan subject is a bundle-local ``urn:uuid:``
-reference, so access scoping must come from the signed approval record
+write path. Access scoping must come from the signed approval record
 (EHR patient and issuer), never from the bundle.
 """
 import json
@@ -26,6 +25,7 @@ from acp_writer.services.approval_binding import write_approved_bundle
 from acp_writer.services.automation_publisher import AutomationPublisher
 from acp_writer.services.job_store import JobStore
 from acp_writer.services.reviewer import default_reviewer
+from acp_writer.services.write_verification import identifier_hash
 from acp_writer.validators.fhir_bundle_builder import build_fhir_bundle
 from cpg_contracts.approvals import artifact_revision, sign_record
 from cpg_contracts.web_session import MemorySessionStore, SessionManager
@@ -37,14 +37,23 @@ CAREPLAN_ID = 'workflow-7'
 SIGNING_KEY = 'test-signing-key'
 
 
-def _real_bundle() -> dict:
+def _real_bundle(destination: bool = True) -> dict:
     brief = PlanningBrief(
         patient_reference='Patient/' + PATIENT,
         applicable_cpgs=['SYN-CPG-1'],
         goals=[PlanGoal(description='Synthetic goal', source_recommendation_id='rec-1', source_cpg='SYN-CPG-1')],
         activities=[],
     )
-    return build_fhir_bundle(brief, patient_demographics={'id': PATIENT, 'name': 'Synthetic Patient'}, careplan_id=CAREPLAN_ID)
+    return build_fhir_bundle(
+        brief,
+        patient_demographics={
+            'id': PATIENT,
+            'name': 'Synthetic Patient',
+            'identifiers': [{'system': 'http://hospital.example/mrn', 'value': 'MRN-1'}],
+        },
+        careplan_id=CAREPLAN_ID,
+        patient_in_destination=destination,
+    )
 
 
 class _PhiStore:
@@ -61,6 +70,7 @@ def published(monkeypatch, tmp_path):
     """Publish one real bundle through the approved write path; return a helper."""
     writer_module._care_plans.clear()
     monkeypatch.setenv('APPROVAL_SIGNING_KEY', SIGNING_KEY)
+    monkeypatch.setenv('ACP_WRITE_TARGET_ISSUERS', ISSUER)
     monkeypatch.setattr(
         automation_publisher_module, '_publisher',
         AutomationPublisher(JobStore(directory=tmp_path), automation_url='http://automation', automation_token='test-token'),
@@ -75,14 +85,35 @@ def published(monkeypatch, tmp_path):
 
     monkeypatch.setattr(writer_module.requests, 'post', fake_post)
 
+    def fake_get(url, *, headers=None, timeout=None, **_kwargs):
+        assert url == f'{writer_module.FHIR_SERVER_URL}/Patient/{PATIENT}'
+        return SimpleNamespace(status_code=200, json=lambda: {
+            'resourceType': 'Patient', 'id': PATIENT,
+            'identifier': [{'system': 'http://hospital.example/mrn', 'value': 'MRN-1'}],
+        })
+
+    monkeypatch.setattr(writer_module.requests, 'get', fake_get)
+
     def publish(**record_fields):
-        bundle = _real_bundle()
-        record = sign_record({
+        issuer = record_fields.get('issuer', ISSUER)
+        destination = bool(issuer)
+        bundle = _real_bundle(destination)
+        fields = {
             'runId': 'run-7', 'workflowInstanceId': CAREPLAN_ID, 'reviewRound': 0,
             'fhirBundleRef': 'cpg-phi:run-7/fhir_bundle.json', 'artifactRevision': artifact_revision(bundle),
             'decision': 'approve', 'reviewer': default_reviewer().model_dump(),
-            'sessionSubject': PATIENT, 'issuer': ISSUER, **record_fields,
-        }, SIGNING_KEY)
+            'sessionSubject': PATIENT, 'issuer': issuer,
+            'destination': {
+                'issuer': issuer, 'patientId': PATIENT,
+                'mode': 'destination' if destination else 'standalone',
+                'patientIdentifierHashes': (
+                    [identifier_hash('http://hospital.example/mrn', 'MRN-1')]
+                    if destination else []
+                ),
+            },
+            **record_fields,
+        }
+        record = sign_record(fields, SIGNING_KEY)
         result = write_approved_bundle(
             {'approval_ref': 'cpg-phi:run-7/approvals/0.json', 'careplan_id': CAREPLAN_ID,
              'fhir_bundle_ref': 'cpg-phi:run-7/fhir_bundle.json'},
@@ -136,12 +167,13 @@ def _assert_only_the_approving_session_can_read(browser):
         assert _listed(other) == []
 
 
-def test_real_builder_subject_is_bundle_local(published):
-    """The premise: nothing in the bundle names the EHR patient as a subject."""
+def test_real_builder_subject_names_the_destination_patient(published):
+    """Destination mode references the EHR patient literally and creates no Patient."""
     bundle = published()
     plans = [e['resource'] for e in bundle['entry'] if e['resource']['resourceType'] == 'CarePlan']
     assert len(plans) == 1
-    assert plans[0]['subject']['reference'].startswith('urn:uuid:')
+    assert plans[0]['subject']['reference'] == 'Patient/' + PATIENT
+    assert not [e for e in bundle['entry'] if e['resource']['resourceType'] == 'Patient']
 
 
 def test_approved_write_records_patient_and_issuer_from_the_signed_record(published):
@@ -185,7 +217,7 @@ def test_plan_approved_without_an_issuer_is_visible_only_without_one(published, 
 
 def test_job_written_before_ownership_was_recorded_has_no_issuer(published, browser):
     """Older jobs fall back to the server-assigned patient and match no SMART session."""
-    published()
+    published(issuer='')
     store = automation_publisher_module.get_publisher().store
     for job in store.list():
         job.pop('patient_reference', None)

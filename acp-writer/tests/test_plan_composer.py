@@ -112,31 +112,54 @@ class TestParseBrief:
 
 
 class TestSanitizeProvenance:
-    def test_defaults_null_and_missing_source_cpg(self):
-        # The LLM emits source_cpg: null (or omits it) for lifestyle/general
-        # items. Without sanitizing, a single null fails PlanningBrief
-        # validation and the whole plan is dropped.
+    def test_fills_from_a_valid_cited_recommendation(self):
+        data = {
+            "patient_reference": "Patient/patient-1",
+            "applicable_cpgs": ["SYN-HTN-2026-001"],
+            "goals": [{"description": "Lower systolic BP", "source_recommendation_id": "rec-123"}],
+            "activities": [
+                {"type": "lifestyle", "description": "DASH diet",
+                 "source_recommendation_ids": ["rec-789"]},
+                {"type": "medication", "description": "Optimize amlodipine",
+                 "source_recommendation_id": "rec-456"},
+            ],
+        }
+        recommendations = [
+            {"id": "rec-123", "source_cpg": "SYN-HTN-2026-001"},
+            {"id": "rec-456", "source_cpg": "SYN-HTN-2026-001"},
+            {"id": "rec-789", "source_cpg": "SYN-HTN-2026-001"},
+        ]
+        _sanitize_provenance(data, recommendations)
+        brief = PlanningBrief.model_validate(data)  # must not raise
+        assert brief.goals[0].source_cpg == "SYN-HTN-2026-001"
+        assert all(a.source_cpg == "SYN-HTN-2026-001" for a in brief.activities)
+
+    def test_defaults_to_unspecified_without_a_valid_citation(self):
+        # Inverted: a missing source_cpg is no longer filled from the first
+        # applicable guideline (that fabricated attribution). With no valid
+        # cited recommendation it stays "unspecified" and the items survive.
         data = {
             "patient_reference": "Patient/patient-1",
             "applicable_cpgs": ["AHA-HTN-2023"],
             "goals": [{"description": "Lower systolic BP", "source_cpg": None}],
             "activities": [
-                {"type": "lifestyle", "description": "DASH diet"},  # source_cpg missing
-                {"type": "medication", "description": "Optimize amlodipine", "source_cpg": None},
+                {"type": "lifestyle", "description": "DASH diet"},
+                {"type": "medication", "description": "Optimize amlodipine",
+                 "source_cpg": None, "source_recommendation_id": "unknown-id"},
             ],
             "conflicts": [],
             "review_status": "pending",
         }
-        _sanitize_provenance(data, "AHA-HTN-2023")
+        _sanitize_provenance(data, [])
         brief = PlanningBrief.model_validate(data)  # must not raise
         assert len(brief.goals) == 1
         assert len(brief.activities) == 2
-        assert brief.goals[0].source_cpg == "AHA-HTN-2023"
-        assert all(a.source_cpg == "AHA-HTN-2023" for a in brief.activities)
+        assert brief.goals[0].source_cpg == "unspecified"
+        assert all(a.source_cpg == "unspecified" for a in brief.activities)
 
     def test_preserves_existing_source_cpg(self):
         data = {"goals": [{"description": "g", "source_cpg": "SYN-HTN-2026-001"}], "activities": []}
-        _sanitize_provenance(data, "AHA-HTN-2023")
+        _sanitize_provenance(data, [])
         assert data["goals"][0]["source_cpg"] == "SYN-HTN-2026-001"
 
 
@@ -268,7 +291,8 @@ class TestPlanComposer:
         brief = PlanningBrief.model_validate(result["planning_brief"])
         assert len(brief.goals) == 1
         assert len(brief.activities) == 2
-        assert brief.goals[0].source_cpg == "SYN-HTN-2026-001"
+        # Inverted: no citation means no attribution is invented.
+        assert brief.goals[0].source_cpg == "unspecified"
 
     @patch("acp_writer.nodes.plan_composer.get_llm")
     def test_clears_review_feedback(self, mock_get_llm):

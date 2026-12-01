@@ -82,7 +82,15 @@ def _bundle():
         "resourceType": "Bundle",
         "type": "transaction",
         "entry": [
-            {"fullUrl": patient_urn, "resource": {"resourceType": "Patient", "id": "patient-1"}},
+            {
+                "fullUrl": patient_urn,
+                "resource": {"resourceType": "Patient", "id": "patient-1"},
+                "request": {
+                    "method": "POST",
+                    "url": "Patient",
+                    "ifNoneExist": "identifier=http://hospital.example/mrn|x",
+                },
+            },
             {"fullUrl": careplan_urn, "resource": careplan},
             {"fullUrl": doc_urn, "resource": document},
             {"fullUrl": task_urn, "resource": task},
@@ -104,17 +112,36 @@ def _response(bundle):
 
 
 class _Client:
-    def __init__(self, *, get_result=None, post_status=201):
+    def __init__(self, *, get_result=None, post_status=201, resources=None):
         self.get_result = get_result
         self.post_status = post_status
+        self.resources = resources or {}
         self.posts = []
         self.gets = []
 
     def get(self, url, **kwargs):
         self.gets.append((url, kwargs))
+        resource = next(
+            (item for ref, item in self.resources.items() if url.endswith("/" + ref)),
+            None,
+        )
+        if resource is not None:
+            return SimpleNamespace(
+                status_code=200, json=lambda: resource, raise_for_status=lambda: None,
+            )
+        if self.get_result is not None:
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: self.get_result,
+                raise_for_status=lambda: None,
+            )
+        if self.resources:
+            return SimpleNamespace(
+                status_code=404, json=lambda: {}, raise_for_status=lambda: None,
+            )
         return SimpleNamespace(
             status_code=200,
-            json=lambda: self.get_result or {"entry": []},
+            json=lambda: {"entry": []},
             raise_for_status=lambda: None,
         )
 
@@ -126,6 +153,19 @@ class _Client:
             text="service unavailable",
             json=lambda: {"status": "accepted"},
         )
+
+
+_APPROVAL_RECORD = {
+    "issuer": "",
+    "sessionSubject": "patient-1",
+    "destination": {
+        "issuer": "",
+        "patientId": "patient-1",
+        "mode": "standalone",
+        "patientIdentifierHashes": [],
+    },
+}
+_VERIFIED = {"status": "verified", "checked": 1, "unresolved": []}
 
 
 def _publisher(tmp_path, *, automation_url="http://automation", automation_token="test-token"):
@@ -144,6 +184,15 @@ def _job(publisher, *, revisions=None, bundle=None):
         {"display": "Dr Example"},
         datetime(2026, 10, 9, tzinfo=timezone.utc),
         bundle=bundle or _bundle(),
+        approval_record=_APPROVAL_RECORD,
+    )
+
+
+def _record(publisher, job, response=None, *, verification=_VERIFIED):
+    return publisher.record_write(
+        job,
+        response if response is not None else _response(job["bundle"]),
+        verification=verification,
     )
 
 
@@ -180,7 +229,7 @@ def test_duplicate_approval_uses_same_job_without_creating_another(tmp_path):
 def test_record_write_rewrites_task_and_document_references(tmp_path):
     publisher = _publisher(tmp_path)
     job = _job(publisher)
-    pending = publisher.record_write(job, _response(job["bundle"]))
+    pending = _record(publisher, job)
     assert pending["state"] == "pending"
     item = pending["publication_payload"]["automations"][0]
     assert item["task"]["id"] == "task-server"
@@ -199,7 +248,7 @@ def test_record_write_rewrites_task_and_document_references(tmp_path):
 def test_successful_publish_uses_job_id_as_idempotency_key(tmp_path):
     publisher = _publisher(tmp_path)
     job = _job(publisher)
-    pending = publisher.record_write(job, _response(job["bundle"]))
+    pending = _record(publisher, job)
     client = _Client()
     result = publisher.publish(pending, client)
     assert result["state"] == "published"
@@ -216,7 +265,7 @@ def test_successful_publish_uses_job_id_as_idempotency_key(tmp_path):
 def test_publish_redirect_is_not_followed_and_remains_retryable(tmp_path):
     publisher = _publisher(tmp_path)
     job = _job(publisher)
-    pending = publisher.record_write(job, _response(job["bundle"]))
+    pending = _record(publisher, job)
     client = _Client(post_status=302)
 
     result = publisher.publish(pending, client)
@@ -266,7 +315,7 @@ def test_record_write_without_revisions_is_not_applicable_without_automation_con
     job = _job(publisher, revisions=[], bundle=_bundle_without_automations())
     client = _Client()
 
-    result = publisher.record_write(job, _response(job["bundle"]))
+    result = _record(publisher, job)
     assert result["state"] == "not-applicable"
     assert "configuration_reason" not in result
     assert publisher.publish(result, client)["state"] == "not-applicable"
@@ -278,7 +327,7 @@ def test_missing_url_takes_precedence_and_never_sends_or_schedules(tmp_path, mon
     publisher = _publisher(tmp_path, automation_url=" ", automation_token="")
     job = _job(publisher)
     job["last_error"] = "stale publication error"
-    result = publisher.record_write(job, _response(job["bundle"]))
+    result = _record(publisher, job)
     client = _Client()
 
     def unexpected_thread(*args, **kwargs):
@@ -298,7 +347,7 @@ def test_missing_token_is_terminal_without_automation_request(tmp_path):
     job = _job(publisher)
     client = _Client()
 
-    result = publisher.record_write(job, _response(job["bundle"]))
+    result = _record(publisher, job)
 
     assert result["state"] == "unconfigured"
     assert result["configuration_reason"] == "missing-token"
@@ -331,7 +380,7 @@ def test_terminal_states_are_preserved_and_never_scheduled(tmp_path, monkeypatch
 def test_retry_prefers_existing_pending_or_failed_jobs_over_newer_terminal_jobs(tmp_path):
     publisher = _publisher(tmp_path)
     retryable = _job(publisher)
-    pending = publisher.record_write(retryable, _response(retryable["bundle"]))
+    pending = _record(publisher, retryable)
     terminal = _job(
         publisher,
         revisions=[{"automation_id": "automation-2", "revision": "abcdef012345"}],
@@ -350,7 +399,7 @@ def test_retry_prefers_existing_pending_or_failed_jobs_over_newer_terminal_jobs(
 def test_tombstone_prevents_publication_send(tmp_path):
     publisher = _publisher(tmp_path)
     job = _job(publisher)
-    pending = publisher.record_write(job, _response(job["bundle"]))
+    pending = _record(publisher, job)
     client = _Client()
     publisher.withdraw("cp-1", client)
     client.posts.clear()
@@ -362,7 +411,7 @@ def test_tombstone_prevents_publication_send(tmp_path):
 def test_withdraw_without_configuration_persists_tombstone_and_marks_jobs(tmp_path):
     publisher = _publisher(tmp_path, automation_url="", automation_token="")
     job = _job(publisher)
-    pending = publisher.record_write(job, _response(job["bundle"]))
+    pending = _record(publisher, job)
     client = _Client()
 
     result = publisher.withdraw("cp-1", client)
@@ -411,7 +460,8 @@ def test_approving_recovery_still_queries_fhir_when_automation_is_unconfigured(t
     publisher.reconcile_on_start(fhir, automation)
 
     current = publisher.store.get("cp-1", job["job_id"])
-    assert len(fhir.gets) == 1
+    assert fhir.gets[0][0] == "http://fhir/fhir/R4/CarePlan"
+    assert len(fhir.gets) >= 1
     assert fhir.posts == []
     assert current["state"] == "unconfigured"
     assert current["configuration_reason"] == "missing-url"
@@ -441,7 +491,7 @@ def test_approving_recovery_resends_confirmed_absent_fhir_write_without_automati
     publisher.reconcile_on_start(fhir, automation)
 
     current = publisher.store.get("cp-1", job["job_id"])
-    assert len(fhir.gets) == 1
+    assert len(fhir.gets) >= 1
     assert len(fhir.posts) == 1
     assert current["state"] == "unconfigured"
     assert current["configuration_reason"] == "missing-url"
@@ -463,7 +513,13 @@ def test_crash_after_fhir_write_redrive_recovers_without_duplicate_transaction(t
                     item["valueReference"]["reference"] = "DocumentReference/doc-server"
                 elif reference == "urn:uuid:task-1":
                     item["valueReference"]["reference"] = "Task/task-server"
-    fhir = _Client(get_result={"entry": [{"resource": recovered_careplan}]})
+    fhir = _Client(
+        get_result={"entry": [{"resource": recovered_careplan}]},
+        resources={
+            "CarePlan/careplan-server": recovered_careplan,
+            "Patient/patient-server": {"resourceType": "Patient"},
+        },
+    )
     automation = _Client()
     publisher.reconcile_on_start(fhir, automation)
     current = publisher.store.get("cp-1", job["job_id"])
@@ -521,7 +577,16 @@ def test_approving_job_reconcile_redrives_when_fhir_has_no_matching_careplan(tmp
                 raise_for_status=lambda: None,
             )
 
-    fhir = FhirClient(get_result={"entry": []})
+    fhir = FhirClient(
+        get_result={"entry": []},
+        resources={
+            "CarePlan/careplan-server": {
+                "resourceType": "CarePlan",
+                "subject": {"reference": "Patient/patient-server"},
+            },
+            "Patient/patient-server": {"resourceType": "Patient"},
+        },
+    )
     automation = _Client()
     publisher.reconcile_on_start(fhir, automation)
     current = publisher.store.get("cp-1", job["job_id"])
@@ -533,7 +598,7 @@ def test_approving_job_reconcile_redrives_when_fhir_has_no_matching_careplan(tmp
 def test_pending_job_is_resumed_on_startup(tmp_path, monkeypatch):
     publisher = _publisher(tmp_path)
     job = _job(publisher)
-    pending = publisher.record_write(job, _response(job["bundle"]))
+    pending = _record(publisher, job)
     publisher.store.put(pending)
     scheduled = []
     monkeypatch.setattr(publisher, "schedule_retries", lambda current, client: scheduled.append(current))
@@ -546,7 +611,7 @@ def test_pending_job_is_resumed_on_startup(tmp_path, monkeypatch):
 def test_pending_job_restart_marks_unconfigured_without_fhir_or_automation_calls(tmp_path):
     configured = _publisher(tmp_path)
     job = _job(configured)
-    pending = configured.record_write(job, _response(job["bundle"]))
+    pending = _record(configured, job)
     disabled = AutomationPublisher(
         configured.store,
         fhir_url="http://fhir/fhir/R4",
@@ -570,7 +635,7 @@ def test_pending_job_restart_marks_unconfigured_without_fhir_or_automation_calls
 def test_retry_worker_uses_backoff_and_marks_exhausted_job_failed(tmp_path, monkeypatch):
     publisher = _publisher(tmp_path)
     job = _job(publisher)
-    pending = publisher.record_write(job, _response(job["bundle"]))
+    pending = _record(publisher, job)
     pending["publish_attempts"] = 1
     publisher.store.put(pending)
     delays = []
@@ -581,3 +646,179 @@ def test_retry_worker_uses_backoff_and_marks_exhausted_job_failed(tmp_path, monk
     assert delays == [2, 8, 30]
     assert current["publish_attempts"] == 4
     assert current["state"] == "failed"
+
+
+def test_publish_refuses_a_job_without_a_verified_readback(tmp_path):
+    publisher = _publisher(tmp_path)
+    job = _job(publisher)
+    pending = publisher.record_write(
+        job, _response(job["bundle"]),
+        verification={"status": "unavailable", "checked": 0, "unresolved": []},
+    )
+    client = _Client()
+
+    result = publisher.publish(pending, client)
+
+    assert client.posts == []
+    assert result["state"] == "pending"
+    assert result["last_error"] == "write-unverified"
+
+
+def test_reconcile_verifies_a_written_job_before_it_publishes(tmp_path):
+    publisher = _publisher(tmp_path)
+    job = _job(publisher)
+    pending = publisher.record_write(job, _response(job["bundle"]), verification=None)
+    publisher.store.put(pending)
+    fhir = _Client(resources={
+        "CarePlan/careplan-server": {
+            "resourceType": "CarePlan",
+            "subject": {"reference": "Patient/patient-server"},
+        },
+        "Patient/patient-server": {"resourceType": "Patient"},
+    })
+    automation = _Client()
+
+    publisher.reconcile_on_start(fhir, automation)
+
+    current = publisher.store.get("cp-1", job["job_id"])
+    assert current["verification"]["status"] == "verified"
+    assert current["state"] == "published"
+    assert len(automation.posts) == 1
+
+
+def test_reconcile_publishes_nothing_when_the_readback_fails(tmp_path):
+    publisher = _publisher(tmp_path)
+    job = _job(publisher)
+    pending = publisher.record_write(job, _response(job["bundle"]), verification=None)
+    publisher.store.put(pending)
+    fhir = _Client(resources={
+        "CarePlan/careplan-server": {
+            "resourceType": "CarePlan",
+            "subject": {"reference": "Patient/patient-server"},
+        },
+    })
+    automation = _Client()
+
+    publisher.reconcile_on_start(fhir, automation)
+
+    current = publisher.store.get("cp-1", job["job_id"])
+    assert current["verification"]["status"] == "failed"
+    assert current["state"] == "pending"
+    assert current["last_error"] == "write-unverified"
+    assert automation.posts == []
+
+
+def test_reconcile_verifies_a_written_plan_with_no_automations(tmp_path):
+    publisher = _publisher(tmp_path)
+    job = _job(publisher, revisions=[], bundle=_bundle_without_automations())
+    pending = publisher.record_write(
+        job, _response(job["bundle"]), verification=None,
+    )
+    publisher.store.put(pending)
+    assert pending["state"] == "not-applicable"
+    fhir = _Client(resources={
+        "CarePlan/careplan-server": {
+            "resourceType": "CarePlan",
+            "subject": {"reference": "Patient/patient-server"},
+        },
+        "Patient/patient-server": {"resourceType": "Patient"},
+    })
+
+    publisher.reconcile_on_start(fhir, _Client())
+
+    current = publisher.store.get("cp-1", job["job_id"])
+    assert current["verification"]["status"] == "verified"
+    assert current["state"] == "not-applicable"
+
+
+def test_reconciler_does_not_replay_a_write_whose_destination_check_fails(tmp_path):
+    publisher = _publisher(tmp_path)
+    forged_record = {
+        "issuer": "https://issuer.example",
+        "sessionSubject": "patient-1",
+        "destination": {
+            "issuer": "https://other.example",
+            "patientId": "patient-1",
+            "mode": "standalone",
+            "patientIdentifierHashes": [],
+        },
+    }
+    job = publisher.start_approval(
+        "cp-1",
+        [{"automation_id": "automation-1", "revision": "0123456789ab"}],
+        {"display": "Dr Example"},
+        datetime(2026, 10, 9, tzinfo=timezone.utc),
+        bundle=_bundle(),
+        approval_record=forged_record,
+    )
+    fhir = _Client(get_result={"entry": []})
+
+    publisher.reconcile_on_start(fhir, _Client())
+
+    current = publisher.store.get("cp-1", job["job_id"])
+    assert current["state"] == "approving"
+    assert fhir.posts == []
+
+
+def _literal_bundle():
+    bundle = _bundle()
+    bundle["entry"] = [
+        entry for entry in bundle["entry"]
+        if (entry.get("resource") or {}).get("resourceType") != "Patient"
+    ]
+    for entry in bundle["entry"]:
+        resource = entry["resource"]
+        if resource.get("subject", {}).get("reference") == "urn:uuid:patient-1":
+            resource["subject"]["reference"] = "Patient/patient-1"
+        if resource.get("for", {}).get("reference") == "urn:uuid:patient-1":
+            resource["for"]["reference"] = "Patient/patient-1"
+    return bundle
+
+
+def test_recovery_of_a_literal_mode_job_succeeds(tmp_path, monkeypatch):
+    monkeypatch.setenv("ACP_WRITE_TARGET_ISSUERS", "https://issuer.example")
+    literal_record = {
+        "issuer": "https://issuer.example",
+        "sessionSubject": "patient-1",
+        "destination": {
+            "issuer": "https://issuer.example",
+            "patientId": "patient-1",
+            "mode": "destination",
+            "patientIdentifierHashes": [],
+        },
+    }
+    publisher = _publisher(tmp_path)
+    job = publisher.start_approval(
+        "cp-1",
+        [{"automation_id": "automation-1", "revision": "0123456789ab"}],
+        {"display": "Dr Example"},
+        datetime(2026, 10, 9, tzinfo=timezone.utc),
+        bundle=_literal_bundle(),
+        approval_record=literal_record,
+    )
+    recovered_careplan = deepcopy(job["bundle"]["entry"][0]["resource"])
+    recovered_careplan["id"] = "careplan-server"
+    for activity in recovered_careplan["activity"]:
+        for extension in activity.get("extension", []):
+            for item in extension.get("extension", []):
+                reference = item.get("valueReference", {}).get("reference")
+                if reference == "urn:uuid:doc-1":
+                    item["valueReference"]["reference"] = "DocumentReference/doc-server"
+                elif reference == "urn:uuid:task-1":
+                    item["valueReference"]["reference"] = "Task/task-server"
+    fhir = _Client(
+        get_result={"entry": [{"resource": recovered_careplan}]},
+        resources={
+            "CarePlan/careplan-server": recovered_careplan,
+            "Patient/patient-1": {"resourceType": "Patient"},
+        },
+    )
+    automation = _Client()
+
+    publisher.reconcile_on_start(fhir, automation)
+
+    current = publisher.store.get("cp-1", job["job_id"])
+    assert fhir.posts == []
+    assert current["publication_payload"]["patient_server_id"] == "Patient/patient-1"
+    assert current["verification"]["status"] == "verified"
+    assert current["state"] == "published"

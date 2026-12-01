@@ -10,6 +10,7 @@ AI-transparency resource construction lives in
 source of truth); this builder wires those resources into the bundle.
 """
 
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -21,6 +22,37 @@ from cpg_contracts.tracing import trace_safe
 
 # Retained for import back-compat; sourced from the IG-conformant helper.
 AIAST_SECURITY = aiast_security()
+
+# The only resource types this builder emits. The structural validator and the
+# approval/write gates accept these and nothing else.
+BUILDER_RESOURCE_TYPES = frozenset({
+    "Patient",
+    "Goal",
+    "MedicationRequest",
+    "ServiceRequest",
+    "CarePlan",
+    "Device",
+    "DocumentReference",
+    "Provenance",
+    "Task",
+})
+
+_DESTINATION_ID = re.compile(r"^[A-Za-z0-9.-]{1,64}$")
+
+
+def destination_patient_id(patient_demographics: dict[str, Any] | None) -> str | None:
+    """The destination patient id when it is safe to use literally."""
+    raw = (patient_demographics or {}).get("id")
+    if isinstance(raw, str) and _DESTINATION_ID.fullmatch(raw):
+        return raw
+    return None
+
+
+def patient_identifiers(patient_demographics: dict[str, Any] | None) -> list[dict]:
+    return [
+        ident for ident in (patient_demographics or {}).get("identifiers") or []
+        if isinstance(ident, dict) and ident.get("system") and ident.get("value")
+    ]
 
 
 def _uuid() -> str:
@@ -73,6 +105,7 @@ def build_fhir_bundle(
     model_id: str | None = None,
     prompts: dict[str, str] | None = None,
     careplan_id: str | None = None,
+    patient_in_destination: bool = False,
 ) -> dict:
     """Build a complete FHIR R4 transaction Bundle from a PlanningBrief.
 
@@ -88,43 +121,52 @@ def build_fhir_bundle(
 
     bundle_id = _uuid()
 
-    patient_uid = _uuid()
-    patient_urn = _urn(patient_uid)
-    patient_resource: dict[str, Any] = {
-        "resourceType": "Patient",
-        "id": patient_uid,
-        "meta": _meta(),
-    }
-    if_none_exist = None
-    if patient_demographics:
-        identifiers = patient_demographics.get("identifiers", [])
-        if identifiers:
-            patient_resource["identifier"] = [
+    destination_id = destination_patient_id(patient_demographics) if patient_in_destination else None
+    identifiers = patient_identifiers(patient_demographics)
+    literal_patient = destination_id is not None
+    patient_urn: str | None = None
+
+    if literal_patient:
+        # The patient lives in the destination: reference it literally and never
+        # create or match a Patient entry.
+        patient_ref = f"Patient/{destination_id}"
+    else:
+        if not identifiers:
+            # Never emit an unconditional Patient create. Without an identifier
+            # to match on the plan cannot address a patient.
+            return {"resourceType": "Bundle", "type": "transaction", "entry": []}
+
+        patient_uid = _uuid()
+        patient_urn = _urn(patient_uid)
+        patient_resource: dict[str, Any] = {
+            "resourceType": "Patient",
+            "id": patient_uid,
+            "meta": _meta(),
+            "identifier": [
                 {"system": ident["system"], "value": ident["value"]}
                 for ident in identifiers
-            ]
-            first = identifiers[0]
-            if_none_exist = f"identifier={first['system']}|{first['value']}"
-        if patient_demographics.get("name"):
-            patient_resource["name"] = [{"text": patient_demographics["name"]}]
-        if patient_demographics.get("gender"):
-            patient_resource["gender"] = patient_demographics["gender"]
-        if patient_demographics.get("birth_date"):
-            patient_resource["birthDate"] = patient_demographics["birth_date"]
+            ],
+        }
+        if patient_demographics:
+            if patient_demographics.get("name"):
+                patient_resource["name"] = [{"text": patient_demographics["name"]}]
+            if patient_demographics.get("gender"):
+                patient_resource["gender"] = patient_demographics["gender"]
+            if patient_demographics.get("birth_date"):
+                patient_resource["birthDate"] = patient_demographics["birth_date"]
 
-    patient_entry: dict[str, Any] = {
-        "fullUrl": patient_urn,
-        "resource": patient_resource,
-        "request": {
-            "method": "POST",
-            "url": "Patient",
-        },
-    }
-    if if_none_exist:
-        patient_entry["request"]["ifNoneExist"] = if_none_exist
-    entries.append(patient_entry)
-
-    patient_ref = patient_urn
+        first = identifiers[0]
+        patient_entry: dict[str, Any] = {
+            "fullUrl": patient_urn,
+            "resource": patient_resource,
+            "request": {
+                "method": "POST",
+                "url": "Patient",
+                "ifNoneExist": f"identifier={first['system']}|{first['value']}",
+            },
+        }
+        entries.append(patient_entry)
+        patient_ref = patient_urn
 
     goal_uids: list[str] = []
     activity_refs: list[dict] = []
@@ -334,6 +376,24 @@ def build_fhir_bundle(
     careplan_entry["request"]["ifNoneExist"] = (
         f"identifier={ait.ACP_CS_BASE}/careplan-id|{careplan_business_id}"
     )
+
+    addresses: list[dict] = []
+    for condition in brief.addressed_conditions:
+        if not isinstance(condition, dict):
+            continue
+        display = condition.get("display")
+        reference = condition.get("reference")
+        if literal_patient and isinstance(reference, str) and re.fullmatch(
+            r"Condition/[A-Za-z0-9.-]{1,64}", reference,
+        ):
+            item: dict[str, Any] = {"reference": reference}
+            if display:
+                item["display"] = display
+        else:
+            item = {"display": display or ""}
+        addresses.append(item)
+    if addresses:
+        careplan["addresses"] = addresses
     entries.append(careplan_entry)
 
     # ── AI-Device ───────────────────────────────────────────────────────────
@@ -402,7 +462,9 @@ def build_fhir_bundle(
     # The Patient and captured prompt DocumentReferences carry AIAST labels too,
     # so include them in the aggregate provenance rather than leaving those
     # labels without a traceable attribution target.
-    all_targets = [{"reference": careplan_urn}, {"reference": patient_urn}]
+    all_targets = [{"reference": careplan_urn}]
+    if patient_urn:
+        all_targets.append({"reference": patient_urn})
     all_targets.extend({"reference": _urn(uid)} for uid in goal_uids)
     for _idx, uid in activity_uid_map.items():
         all_targets.append({"reference": _urn(uid)})

@@ -30,10 +30,8 @@ def test_notification_registers_bpmn_with_source_cpg(monkeypatch):
     )
 
     assert response.status_code == 200
-    assert response.json()["registered"] == [{
-        "type": "bpmn",
-        "ref": "cpg-artifacts:published/CPG-A/bpmn/x/y.template.json",
-    }]
+    assert response.json()["registered"] == 1
+    assert response.json()["errors"] == []
     assert calls[0][0][0].endswith("/api/v1/automation/templates")
     assert calls[0][1]["params"] == {"source_cpg": "CPG-A"}
 
@@ -41,16 +39,13 @@ def test_notification_registers_bpmn_with_source_cpg(monkeypatch):
 def test_startup_reload_registers_each_versioned_template(monkeypatch):
     class Client:
         def list_objects_v2(self, **kwargs):
-            prefix = kwargs["Prefix"]
-            if kwargs.get("Delimiter"):
-                return {"CommonPrefixes": [{"Prefix": "published/CPG-A/"}]}
-            if prefix.endswith("bpmn/"):
-                return {"Contents": [
-                    {"Key": "published/CPG-A/bpmn/tpl/111111111111.template.json"},
-                    {"Key": "published/CPG-A/bpmn/tpl/222222222222.template.json"},
-                    {"Key": "published/CPG-A/bpmn/tpl/latest.json"},
-                ]}
-            return {"Contents": []}
+            assert kwargs["Prefix"] == "published/"
+            return {"Contents": [
+                {"Key": "published/CPG-A/metadata.json"},
+                {"Key": "published/CPG-A/bpmn/tpl/111111111111.template.json"},
+                {"Key": "published/CPG-A/bpmn/tpl/222222222222.template.json"},
+                {"Key": "published/CPG-A/bpmn/tpl/latest.json"},
+            ]}
 
     class Store(_ArtifactStore):
         def _get_client(self):

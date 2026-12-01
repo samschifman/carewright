@@ -8,6 +8,9 @@
         "resourceType": "Patient",
         "id": "synthetic-live-001",
         "gender": "unknown",
+        "identifier": [
+          {"system": "urn:carewright:test-mrn", "value": "SYN-LIVE-001"}
+        ],
         "name": [{"text": "Synthetic Replay Patient"}]
       }
     },

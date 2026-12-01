@@ -1,0 +1,16 @@
+{
+  "conversions": [
+    {
+      "code": "http://example.org|body-length",
+      "from": "cm",
+      "to": "m",
+      "factor": 0.01
+    },
+    {
+      "code": "*",
+      "from": "in",
+      "to": "cm",
+      "factor": 2.54
+    }
+  ]
+}

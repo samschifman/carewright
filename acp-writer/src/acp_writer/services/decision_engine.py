@@ -19,9 +19,9 @@ from acp_writer.api import (
     _evaluate_jit,
     _parse_dmn_metadata,
     _validate_dmn_with_engine,
-    _validation_failure_response,
     validate_bpmn,
 )
+from acp_writer.decision_registry import DeployError, deploy_model, log_engine_policy
 from acp_writer.services.automation_registry import router as automation_registry_router
 from acp_writer.tools.dmn_evaluation import DmnEngineError
 from cpg_contracts.decisions import normalize_decision_model_summary
@@ -35,6 +35,11 @@ logger = logging.getLogger(__name__)
 install_phi_span_processor()
 
 app = FastAPI(title="acp-writer-decision-engine", version="0.2.0")
+
+
+@app.on_event("startup")
+def startup():
+    log_engine_policy(logger)
 
 
 @app.get("/health")
@@ -59,37 +64,36 @@ async def deploy_decision_model(
     source_cpg: str | None = None,
     validate_only: bool = False,
     replace: bool = False,
+    expected_id: str | None = None,
 ):
     body = await request.body()
     dmn_xml = body.decode("utf-8")
-    summary = normalize_decision_model_summary(_parse_dmn_metadata(dmn_xml))
-    validation = _validate_dmn_with_engine(dmn_xml)
-    if validation is not None and not validation.get("valid", False):
-        return _validation_failure_response(validation)
+    try:
+        result = deploy_model(
+            dmn_xml,
+            source_cpg=source_cpg,
+            replace=replace,
+            validate_only=validate_only,
+            expected_id=expected_id,
+            models=_dynamic_models,
+            parse=lambda xml: normalize_decision_model_summary(_parse_dmn_metadata(xml)),
+            validate=_validate_dmn_with_engine,
+        )
+    except DeployError as exc:
+        return JSONResponse(status_code=exc.status, content=exc.body)
     if validate_only:
-        if validation is None:
-            raise HTTPException(status_code=503, detail="Decision engine validation unavailable")
-        return JSONResponse(status_code=200, content=validation)
-    if source_cpg:
-        summary.source_cpg = source_cpg
-    existing = _dynamic_models.get(summary.id)
-    if (existing and source_cpg and existing["summary"].source_cpg
-            and existing["summary"].source_cpg != source_cpg and not replace):
-        logger.warning("Rejecting model id collision: %s (%s vs %s)", summary.id,
-                       existing["summary"].source_cpg, source_cpg)
-        return JSONResponse(status_code=409, content={
-            "error": "Decision model id already belongs to another source CPG",
-            "model_id": summary.id,
-            "existing_source_cpg": existing["summary"].source_cpg,
-            "source_cpg": source_cpg,
-        })
-    _dynamic_models[summary.id] = {"summary": summary, "dmn_xml": dmn_xml}
-    return summary.model_dump(mode="json")
+        return JSONResponse(status_code=200, content=result)
+    return result
 
 
 @app.get("/api/v1/decisions/models")
 def list_decision_models():
-    return [m["summary"].model_dump(mode="json") for m in _dynamic_models.values()]
+    return [
+        {**m["summary"].model_dump(mode="json"),
+         "engine_validated": m.get("engine_validated", True),
+         "content_digest": m.get("content_digest")}
+        for m in _dynamic_models.values()
+    ]
 
 
 # --- DMN evaluation (thin: pre-resolved inputs only) ---

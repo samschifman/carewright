@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import mlflow
 from cpg_contracts import get_artifact_store, post_callback, store_artifact
+from cpg_contracts.artifact_paths import safe_object_name
 from cpg_contracts.cloud_events import require_callback_url
 from cpg_contracts.service_auth import require_service_token
 from cpg_ingester.nodes.docling_agent import docling_agent
@@ -104,7 +105,9 @@ def _persist_figures(
         if _store:
             raw = base64.b64decode(b64)
             fig["image_ref"] = _store.put_raw(
-                f"{prefix}/figures/{fig['id']}.png", raw, "image/png"
+                f"{prefix}/figures/{safe_object_name(str(fig.get('id', '')), 'figure')}.png",
+                raw,
+                "image/png",
             )
         else:
             fig["image_b64"] = b64

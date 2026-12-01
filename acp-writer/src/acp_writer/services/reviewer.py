@@ -45,7 +45,7 @@ def default_reviewer() -> ReviewerContext:
     """Config-default reviewer from environment (``ACP_REVIEWER_*``)."""
     return ReviewerContext(
         display=os.environ.get("ACP_REVIEWER_DISPLAY", "Demo Clinician"),
-        reference=os.environ.get("ACP_REVIEWER_REFERENCE", "Practitioner/demo-clinician") or None,
+        reference=os.environ.get("ACP_REVIEWER_REFERENCE") or None,
         identifier_system=os.environ.get("ACP_REVIEWER_ID_SYSTEM") or None,
         identifier_value=os.environ.get("ACP_REVIEWER_ID_VALUE") or None,
         source="config",

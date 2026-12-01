@@ -72,7 +72,7 @@ def test_delivery_uses_safe_keys_and_preserves_manifest_identity(tmp_path):
     ]
     xml = b'<definitions id="unchanged"/>'
     state = {
-        "cpg_metadata": {"cpg_id": "CPG-TEST"},
+        "cpg_metadata": {"cpg_id": "CPG-TEST", "title": "Test"},
         "dmn_results": [{"item": item, "dmn_xml": xml.decode()} for item in items],
         "artifact_store": store,
         "output_dir": str(tmp_path),

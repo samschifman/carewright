@@ -57,6 +57,11 @@ the recommendation implies process steps — this data feeds BPMN generation lat
 - You MUST produce at least one goal for every care plan. Each goal should \
 have a measurable target when clinically appropriate. Activities without \
 a corresponding goal are incomplete and will be rejected by the FHIR generator.
+- For every listed allergy, return exactly one allergy_assessments entry with \
+its allergy id, an assessment of no-conflict, conflict or uncertain, a short \
+rationale and the ids of the activities it affects (empty when none).
+- Do not propose an activity that conflicts with a listed allergy. When you \
+are unsure whether an activity conflicts, use uncertain.
 """
 
 PLAN_COMPOSER_AUTHORING = """\
@@ -169,6 +174,9 @@ Demographics: {demographics}
 ## Conditions
 {conditions}
 
+## Allergies and intolerances
+{allergies}
+
 ## DMN Decision Results
 {dmn_results}
 
@@ -214,6 +222,14 @@ Respond with a JSON object matching this schema exactly:
         "escalation": "If the source-defined criterion is not met..." or null,
         "monitoring_trigger": "Perform the source-defined monitoring activity at its stated interval" or null
       }} or null
+    }}
+  ],
+  "allergy_assessments": [
+    {{
+      "allergy_id": "allergy-1",
+      "assessment": "no-conflict|conflict|uncertain",
+      "rationale": "Why the assessment was made",
+      "affected_activity_ids": []
     }}
   ],
   "review_status": "pending"

@@ -28,6 +28,8 @@ class IndexedObservation:
     unit: str | None
     fhir_reference: str
     has_date: bool = True
+    unit_code: str | None = None
+    unit_system: str | None = None
 
 
 @dataclass
@@ -90,13 +92,15 @@ def build_temporal_index(bundle: dict) -> TemporalIndex:
                 continue
             code_token = f"{system}|{code}"
 
-            value, unit = _extract_obs_value(obs)
+            value, unit, unit_code, unit_system = _extract_obs_value(obs)
             idx_obs = IndexedObservation(
                 effective_dt=effective_dt,
                 value=value,
                 unit=unit,
                 fhir_reference=ref,
                 has_date=effective_dt is not None,
+                unit_code=unit_code,
+                unit_system=unit_system,
             )
             index.observations.setdefault(code_token, []).append(idx_obs)
             if not effective_dt:
@@ -111,7 +115,7 @@ def build_temporal_index(bundle: dict) -> TemporalIndex:
                     continue
                 code_token = f"{system}|{code}"
 
-                value, unit = _extract_obs_value(component)
+                value, unit, unit_code, unit_system = _extract_obs_value(component)
                 if value is not None:
                     idx_obs = IndexedObservation(
                         effective_dt=effective_dt,
@@ -119,6 +123,8 @@ def build_temporal_index(bundle: dict) -> TemporalIndex:
                         unit=unit,
                         fhir_reference=ref,
                         has_date=effective_dt is not None,
+                        unit_code=unit_code,
+                        unit_system=unit_system,
                     )
                     index.observations.setdefault(code_token, []).append(idx_obs)
 

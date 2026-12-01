@@ -10,15 +10,19 @@ import json
 import logging
 import re
 import unicodedata
+import xml.etree.ElementTree as ET
 
 import mlflow
-from cpg_contracts import get_artifact_store
+from cpg_contracts import CONTRACT_VERSION, CPGMetadata, get_artifact_store
 
 from cpg_contracts.automation.templates import AutomationTemplate
 from cpg_ingester.artifact_id import make_artifact_id
 from cpg_ingester.output import write_artifact
 
 logger = logging.getLogger(__name__)
+
+_SAFE_MODEL_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
+_SAFE_CPG_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 
 
 @mlflow.trace(name="delivery.dmn_object_filename")
@@ -31,6 +35,17 @@ def _dmn_object_filename(name: str, section: str) -> str:
     identity = json.dumps([name, section], ensure_ascii=False, separators=(",", ":"))
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12]
     return f"{slug}-{digest}.dmn"
+
+
+def _published_model_id(dmn_xml: str) -> str | None:
+    """Return the DMN root id when the writer will derive the same identity."""
+    try:
+        root_id = ET.fromstring(dmn_xml).get("id")
+    except ET.ParseError:
+        return None
+    if isinstance(root_id, str) and _SAFE_MODEL_ID.fullmatch(root_id):
+        return root_id
+    return None
 
 
 @mlflow.trace(name="delivery")
@@ -68,6 +83,37 @@ def delivery(state: dict) -> dict:
 
     base_key = f"published/{cpg_id}"
 
+    try:
+        cpg_metadata = CPGMetadata.model_validate(cpg_metadata).model_dump(mode="json")
+    except Exception:
+        logger.error("Delivery refused: metadata does not satisfy the contract")
+        status = {
+            "published": False,
+            "reason": "invalid-metadata",
+            "cpg_id": cpg_id,
+            "artifact_location": f"{store.bucket}:{base_key}",
+            "artifacts": [],
+            "errors": ["invalid-metadata"],
+            "escalated_items_count": len(escalated_items),
+        }
+        write_artifact(output_dir, "delivery-status.json", status)
+        return {"delivery_status": status}
+
+    cpg_id = cpg_metadata.get("cpg_id", cpg_id)
+    if not isinstance(cpg_id, str) or not _SAFE_CPG_ID.fullmatch(cpg_id):
+        logger.error("Delivery refused: cpg_id is not a valid object-key component")
+        status = {
+            "published": False,
+            "reason": "invalid-cpg-id",
+            "cpg_id": cpg_id,
+            "artifact_location": f"{store.bucket}:{base_key}",
+            "artifacts": [],
+            "errors": ["invalid-cpg-id"],
+            "escalated_items_count": len(escalated_items),
+        }
+        write_artifact(output_dir, "delivery-status.json", status)
+        return {"delivery_status": status}
+
     if cpg_metadata:
         try:
             ref = store.put(f"{base_key}/metadata.json", cpg_metadata)
@@ -81,6 +127,9 @@ def delivery(state: dict) -> dict:
         dmn_xml = dmn.get("dmn_xml", "") if isinstance(dmn, dict) else ""
         if not dmn_xml:
             continue
+        if (isinstance(dmn, dict)
+                and dmn.get("escalation_reason") == "duplicate-decision-model-id"):
+            continue
         name = dmn.get("item", {}).get("name", "unknown") if isinstance(dmn, dict) else "unknown"
         section = dmn.get("item", {}).get("section", "") if isinstance(dmn, dict) else ""
         artifact_id = make_artifact_id(cpg_id, "dmn", name, section)
@@ -90,7 +139,16 @@ def delivery(state: dict) -> dict:
                 dmn_xml.encode("utf-8"),
                 "application/xml",
             )
-            artifacts.append({"type": "dmn", "ref": ref, "name": name, "artifact_id": artifact_id})
+            artifact = {
+                "type": "dmn",
+                "ref": ref,
+                "name": name,
+                "artifact_id": artifact_id,
+            }
+            model_id = _published_model_id(dmn_xml)
+            if model_id:
+                artifact["model_id"] = model_id
+            artifacts.append(artifact)
             logger.info("Published DMN model: %s (%s)", ref, artifact_id)
         except Exception as e:
             errors.append(f"Failed to publish DMN '{name}': {e}")
@@ -104,7 +162,7 @@ def delivery(state: dict) -> dict:
                 rec_section = rec.get("section", "")
                 rec["artifact_id"] = make_artifact_id(cpg_id, "rec", rec_name, rec_section)
         bundle = {
-            "contract_version": cpg_metadata.get("contract_version", "1.0"),
+            "contract_version": cpg_metadata.get("contract_version", CONTRACT_VERSION),
             "source_cpg": cpg_id,
             "recommendations": recs_list,
         }

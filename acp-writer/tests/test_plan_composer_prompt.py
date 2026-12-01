@@ -61,3 +61,56 @@ def test_modes_share_head_and_examples_but_differ_in_middle():
     for prompt in (authoring, revision):
         assert prompt.startswith(PLAN_COMPOSER_HEAD)
         assert prompt.endswith(PLAN_COMPOSER_EXAMPLES)
+
+
+# --- C7: allergies reach the prompt (structural text only in source) ---------
+
+from acp_writer.nodes.plan_composer import _format_allergies  # noqa: E402
+from acp_writer.prompts.plan_composer import PLAN_COMPOSER_USER  # noqa: E402
+
+
+def _render_user(allergies: str) -> str:
+    return PLAN_COMPOSER_USER.format(
+        patient_reference="Patient/p1",
+        demographics="Unknown",
+        conditions="No conditions identified.",
+        allergies=allergies,
+        dmn_results="No DMN decisions evaluated.",
+        recommendations="No recommendations retrieved.",
+        prior_plan="",
+        clinician_directives="",
+        feedback_history="",
+        feedback="",
+        applicable_cpgs="[]",
+    )
+
+
+def test_system_prompt_asks_for_one_assessment_per_allergy():
+    prompt = compose_system_prompt(revision=False)
+    assert "allergy_assessments" in prompt
+    assert "one allergy_assessments entry" in prompt
+    assert "no-conflict, conflict or uncertain" in prompt
+    assert "use uncertain" in prompt
+    for substance in ("Penicillin", "Codeine", "Anaphylaxis"):
+        assert substance not in prompt
+
+
+def test_user_prompt_lists_each_allergy_with_criticality_and_reactions():
+    rendered = _render_user(_format_allergies([
+        {"id": "allergy-1", "display": "Penicillin", "criticality": "high",
+         "reactions": ["Anaphylaxis"]},
+        {"id": "allergy-2", "display": "Codeine", "criticality": "low",
+         "reactions": ["Nausea"]},
+    ], "recorded"))
+    assert "## Allergies and intolerances" in rendered
+    assert "allergy-1: Penicillin (criticality: high; reactions: Anaphylaxis)" in rendered
+    assert "allergy-2: Codeine (criticality: low; reactions: Nausea)" in rendered
+
+
+def test_none_recorded_and_unavailable_are_different_lines():
+    assert _format_allergies([], "none-recorded") == "None recorded."
+    assert _format_allergies([], None) == "None recorded."
+    assert "not available" in _format_allergies([], "unavailable")
+    assert "## Allergies and intolerances\nNone recorded.\n" in _render_user(
+        _format_allergies([], "none-recorded")
+    )

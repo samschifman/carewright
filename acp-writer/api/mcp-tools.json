@@ -44,11 +44,15 @@
       "description": "Deploy a DMN decision model to the care plan writer's internal decision engine. The model becomes available for care plan generation and direct evaluation.",
       "inputSchema": {
         "type": "object",
-        "required": ["dmn_xml"],
+        "required": ["dmn_xml", "source_cpg"],
         "properties": {
           "dmn_xml": {
             "type": "string",
             "description": "DMN 1.3 XML document as a string"
+          },
+          "source_cpg": {
+            "type": "string",
+            "description": "Owning guideline id. Required; a model without an owner is never applied."
           }
         }
       },
@@ -254,7 +258,7 @@
     },
     {
       "name": "approve_careplan",
-      "description": "Approve or reject a generated care plan.",
+      "description": "Write an approved care plan state to the destination, or mark a plan entered-in-error. A write to active requires the signed approval record and the exact reviewed artifact, and returns the verification outcome.",
       "inputSchema": {
         "type": "object",
         "required": ["careplan_id", "status"],
@@ -264,11 +268,19 @@
           },
           "status": {
             "type": "string",
-            "enum": ["approved", "rejected"]
+            "enum": ["active", "entered-in-error"]
+          },
+          "approval_ref": {
+            "type": "string",
+            "description": "Required for active; signed approval record."
+          },
+          "fhir_bundle_ref": {
+            "type": "string",
+            "description": "Required for active; the exact reviewed artifact."
           },
           "reason": {
             "type": "string",
-            "description": "Reason for rejection (required when rejecting)"
+            "description": "Reason recorded with the status change."
           }
         }
       },

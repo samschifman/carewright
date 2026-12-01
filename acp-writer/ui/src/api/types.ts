@@ -264,6 +264,12 @@ export interface components {
             /** @description The review submitted in the previous round (when request_changes was chosen), so the UI can show what was asked for. Null on the first review. */
             previousFeedback?: components["schemas"]["ReviewAction"] | null;
             careplanId?: string;
+            /** @description Server-computed findings shown at the review gate. A browser-supplied list is never trusted. */
+            reviewFindings?: components["schemas"]["ReviewFinding"][];
+            /** @description Which registered guidelines applied to this patient and why, and which did not. */
+            guidelineSelection?: components["schemas"]["GuidelineSelection"];
+            /** @description Decision models evaluated for this run, with the value, source unit, expected unit and unit status of each input. Values are patient data; they are served only in the authenticated session. */
+            decisions?: components["schemas"]["DecisionSummary"][];
             error?: components["schemas"]["RunError"];
             /** Format: date-time */
             createdAt?: string;
@@ -274,6 +280,26 @@ export interface components {
             stepKey?: components["schemas"]["StepKey"];
             message?: string;
         };
+        DecisionSummary: {
+            modelId: string;
+            modelName?: string;
+            sourceCpg?: string;
+            /** @enum {string} */
+            status: "evaluated" | "failed";
+            inputs: components["schemas"]["DecisionInput"][];
+            outputs?: {
+                [key: string]: unknown;
+            };
+        };
+        DecisionInput: {
+            name: string;
+            value?: unknown;
+            sourceValue?: unknown;
+            sourceUnit?: string | null;
+            expectedUnit?: string | null;
+            /** @enum {string|null} */
+            unitStatus?: "not-declared" | "match" | "converted" | "unsupported" | "not-numeric" | "not-applicable" | null;
+        };
         /** @description Extracted by the BFF (or client for upload) from the IPS bundle. */
         PatientSummary: {
             name?: string;
@@ -282,13 +308,41 @@ export interface components {
             patientReference?: string;
             conditions?: components["schemas"]["CodedItem"][];
             medications?: components["schemas"]["CodedItem"][];
-            allergies?: components["schemas"]["CodedItem"][];
+            allergies?: components["schemas"]["PatientAllergy"][];
+            /**
+             * @description Whether the patient summary carried allergy information at all. "none-recorded" and "unavailable" are different facts.
+             * @enum {string}
+             */
+            allergyStatus?: "recorded" | "none-recorded" | "unavailable";
             observations?: components["schemas"]["CodedItem"][];
         };
         CodedItem: {
             display: string;
             code?: string;
             system?: string;
+        };
+        PatientAllergy: {
+            display: string;
+            code?: string;
+            system?: string;
+            criticality?: string;
+            reactions?: string[];
+        };
+        GuidelineSelection: {
+            applied?: components["schemas"]["AppliedGuideline"][];
+            notApplied?: components["schemas"]["NotAppliedGuideline"][];
+        };
+        AppliedGuideline: {
+            cpgId: string;
+            title?: string;
+            version?: string;
+            matchBasis?: string;
+            matchedCondition?: string;
+        };
+        NotAppliedGuideline: {
+            cpgId: string;
+            title?: string;
+            reason: string;
         };
         PlanGoal: {
             /** @description Stable within the run; referenced by ReviewAction feedback. */
@@ -299,6 +353,10 @@ export interface components {
             target?: string;
             sourceCpgId?: string;
             sourceRecommendationId?: string;
+            /** @description Every recommendation the item cites. */
+            sourceRecommendationIds?: string[];
+            sourceGuideline?: components["schemas"]["SourceGuideline"];
+            sourceRecommendations?: components["schemas"]["SourceRecommendation"][];
         };
         PlanActivity: {
             id: string;
@@ -315,8 +373,27 @@ export interface components {
             sourceCpg?: string;
             /** @description Why the activity was selected. */
             clinicalRationale?: string;
+            /** @description Every recommendation the item cites. */
+            sourceRecommendationIds?: string[];
+            sourceGuideline?: components["schemas"]["SourceGuideline"];
+            sourceRecommendations?: components["schemas"]["SourceRecommendation"][];
             /** @description Pinned per-activity automation definitions and their plan-specific bindings. */
             automations?: components["schemas"]["ActivityAutomationView"][];
+        };
+        SourceGuideline: {
+            cpgId: string;
+            title?: string;
+            /** @description Absent means the version was not recorded. */
+            version?: string;
+        };
+        SourceRecommendation: {
+            id: string;
+            title?: string;
+            section?: string;
+            /** @description Formatted page range, e.g. 'pp. 3-5'. */
+            pages?: string;
+            /** @description The recommendation's source text. */
+            text?: string;
         };
         ActivityAutomationView: {
             /** Format: uuid */
@@ -395,10 +472,23 @@ export interface components {
             activities?: components["schemas"]["PlanActivity"][];
             /** @description Plan-level conflicts. For a persisted plan these are read back from the bundle's conflict Provenance resources; at the review gate they come from the planning brief. */
             conflicts?: components["schemas"]["PlanConflict"][];
+            safetyReview?: components["schemas"]["SafetyReview"];
             /** @description Raw FHIR bundle for the JSON viewer only. UI does not parse this for display. */
             fhirBundle?: {
                 [key: string]: unknown;
             };
+        };
+        SafetyReview: {
+            allergies?: components["schemas"]["AllergySafetyEntry"][];
+        };
+        AllergySafetyEntry: {
+            id?: string;
+            display?: string;
+            criticality?: string;
+            reactions?: string[];
+            assessment?: string;
+            rationale?: string;
+            affectedActivityIds?: string[];
         };
         /** @description CarePlanList rows. patientName and generatedAt are BFF-resolved so the UI never renders a raw reference or an unparsed date. */
         CarePlanSummary: {
@@ -422,6 +512,19 @@ export interface components {
             /** @enum {string} */
             status: "approving" | "pending" | "published" | "failed" | "withdrawn" | "unconfigured" | "not-applicable";
         };
+        ReviewFinding: {
+            /** @description First 16 hex characters of SHA-256 over canonical JSON of source, code and subject; stable across reloads. */
+            id: string;
+            /** @enum {string} */
+            severity: "blocking" | "advisory" | "info";
+            source: string;
+            code: string;
+            message: string;
+            subject?: {
+                [key: string]: unknown;
+            };
+            detail?: string[];
+        };
         ReviewAction: {
             decision: components["schemas"]["ReviewDecision"];
             /** @description Overall free-text note. */
@@ -432,6 +535,8 @@ export interface components {
             feedback?: components["schemas"]["FeedbackItem"][];
             /** @description SHA-256 of the reviewed artifact from RunDetail. */
             artifactRevision: string;
+            /** @description Ids of every advisory RunDetail.reviewFindings entry the reviewer explicitly accepted. An approve whose set differs from the current advisory set is refused with 409 findings-unacknowledged. Ignored for request_changes. */
+            acknowledgedFindings?: string[];
         };
         /** @description Configuration-default human verifier recorded by the server. Browser payloads cannot override this identity. */
         ReviewerRef: {
@@ -473,6 +578,17 @@ export interface components {
                     issuingBody?: string | null;
                 }[];
             };
+            /** @description Whether every published guideline artifact is registered and current downstream. */
+            artifactRegistration?: {
+                complete?: boolean;
+                failures?: components["schemas"]["ArtifactRegistrationFailure"][];
+            };
+        };
+        ArtifactRegistrationFailure: {
+            cpgId?: string | null;
+            kind: string;
+            name: string;
+            code: string;
         };
         Error: {
             message: string;
@@ -628,7 +744,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description Run is not currently awaiting this gate */
+            /** @description Run is not currently awaiting this gate (`approval-stale`), the artifact has a blocking finding (`artifact-invalid`), or an advisory finding was not acknowledged (`findings-unacknowledged`). */
             409: {
                 headers: {
                     [name: string]: unknown;

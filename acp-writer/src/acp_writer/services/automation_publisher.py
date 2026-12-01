@@ -56,6 +56,11 @@ def is_terminal_publication(job: dict) -> bool:
     return job.get("state") in TERMINAL_PUBLICATION_STATES
 
 
+def verification_status(job: dict) -> str | None:
+    verification = job.get("verification")
+    return verification.get("status") if isinstance(verification, dict) else None
+
+
 def publication_status_view(job: dict) -> dict:
     view = {
         "state": job.get("state"),
@@ -137,16 +142,25 @@ def _build_payload(job: dict, references: dict[str, str]) -> dict:
          if (entry.get("resource") or {}).get("resourceType") == "Patient"),
         None,
     )
-    if careplan_entry is None or patient_entry is None:
-        raise ValueError("approved transaction must contain a CarePlan and Patient")
-    careplan_urn = careplan_entry["fullUrl"]
-    patient_urn = patient_entry["fullUrl"]
-    careplan_server_id = references.get(careplan_urn)
-    patient_server_id = references.get(patient_urn)
-    if not careplan_server_id or not patient_server_id:
-        raise ValueError("FHIR transaction response is missing CarePlan or Patient server ids")
-
+    if careplan_entry is None:
+        raise ValueError("approved transaction must contain a CarePlan")
     careplan = careplan_entry["resource"]
+    careplan_urn = careplan_entry["fullUrl"]
+    careplan_server_id = references.get(careplan_urn)
+    if not careplan_server_id:
+        raise ValueError("FHIR transaction response is missing the CarePlan server id")
+    if patient_entry is not None:
+        patient_server_id = references.get(patient_entry["fullUrl"])
+        if not patient_server_id:
+            raise ValueError("FHIR transaction response is missing the Patient server id")
+    else:
+        # Destination mode: the plan already names the patient that lives in
+        # the target, so there is no Patient entry to translate.
+        patient_server_id = _rewrite_references(
+            careplan.get("subject") or {}, references,
+        ).get("reference")
+        if not patient_server_id:
+            raise ValueError("approved transaction names no patient")
     activity_ids_by_task: dict[str, list[str]] = {}
     for activity in careplan.get("activity", []):
         activity_id = activity.get("id")
@@ -272,9 +286,11 @@ class AutomationPublisher:
         approved_at: str | datetime,
         *,
         bundle: dict,
+        approval_record: dict | None = None,
     ) -> dict:
         job, _was_existing = self.start_approval_with_status(
             careplan_id, revisions, reviewer, approved_at, bundle=bundle,
+            approval_record=approval_record,
         )
         return job
 
@@ -288,11 +304,14 @@ class AutomationPublisher:
         bundle: dict,
         patient_reference: str = "",
         issuer: str = "",
+        approval_record: dict | None = None,
     ) -> tuple[dict, bool]:
         """Persist the approval and report whether this call reused a prior job.
 
         ``patient_reference`` and ``issuer`` come from the signed approval
         record and are kept with the job so access scoping survives a restart.
+        ``approval_record`` is kept too, so the startup reconciler can re-apply
+        the destination check before it replays an interrupted transaction.
         """
         revision_key = sorted(
             (item.get("automation_id", ""), item.get("revision", ""))
@@ -320,27 +339,43 @@ class AutomationPublisher:
             "bundle": deepcopy(bundle),
             "patient_reference": patient_reference or "",
             "issuer": issuer or "",
+            "approval_record": deepcopy(approval_record) if isinstance(approval_record, dict) else None,
         }
         self.store.put(job)
         return job, False
 
     @trace_safe(name="automation.publication.record_write")
-    def record_write(self, job: dict, transaction_response: dict) -> dict:
+    def record_write(
+        self,
+        job: dict,
+        transaction_response: dict,
+        *,
+        verification: dict | None = None,
+    ) -> dict:
         """Persist server-id mappings and a reference-rewritten publication."""
         references = _resource_ids(job["bundle"], transaction_response)
         payload = _build_payload(job, references)
         updated = {
             **job,
             "server_ids": references,
+            "server_ids_complete": len(references) == len(job["bundle"].get("entry", [])),
             "publication_payload": payload,
             "attempts": job.get("attempts", 0) + 1,
             "transaction_response": transaction_response,
             "updated_at": _now(),
         }
+        if verification is not None:
+            updated["verification"] = verification
         return self._mark_post_write_state(updated)
 
     @trace_safe(name="automation.publication.record_recovered_write")
-    def record_recovered_write(self, job: dict, careplan_resource: dict) -> dict:
+    def record_recovered_write(
+        self,
+        job: dict,
+        careplan_resource: dict,
+        *,
+        verification: dict | None = None,
+    ) -> dict:
         """Rebuild transaction references from an existing CarePlan search hit."""
         bundle = job["bundle"]
         original_cp_entry = next(
@@ -348,13 +383,17 @@ class AutomationPublisher:
             if (entry.get("resource") or {}).get("resourceType") == "CarePlan"
         )
         original_patient_entry = next(
-            entry for entry in bundle.get("entry", [])
-            if (entry.get("resource") or {}).get("resourceType") == "Patient"
+            (entry for entry in bundle.get("entry", [])
+             if (entry.get("resource") or {}).get("resourceType") == "Patient"),
+            None,
         )
         references = {
             original_cp_entry["fullUrl"]: f"CarePlan/{careplan_resource['id']}",
-            original_patient_entry["fullUrl"]: careplan_resource.get("subject", {}).get("reference", ""),
         }
+        if original_patient_entry is not None:
+            references[original_patient_entry["fullUrl"]] = (
+                careplan_resource.get("subject", {}).get("reference", "")
+            )
         old_activities = original_cp_entry["resource"].get("activity", [])
         new_activities = careplan_resource.get("activity", [])
         for old, current in zip(old_activities, new_activities):
@@ -380,14 +419,30 @@ class AutomationPublisher:
                 if old_ref and new_ref:
                     references[old_ref] = new_ref
         payload = _build_payload(job, references)
+        missing = [
+            entry.get("fullUrl") for entry in bundle.get("entry", [])
+            if entry.get("fullUrl") and entry.get("fullUrl") not in references
+        ]
         updated = {
             **job,
             "server_ids": references,
+            "server_ids_complete": not missing,
             "publication_payload": payload,
             "attempts": job.get("attempts", 0) + 1,
             "updated_at": _now(),
         }
+        if verification is not None:
+            updated["verification"] = verification
         return self._mark_post_write_state(updated)
+
+    @trace_safe(name="automation.publication.attach_verification")
+    def attach_verification(self, job: dict, verification: dict | None) -> dict:
+        """Store the readback result on a job whose write was already recorded."""
+        updated = {**job, "updated_at": _now()}
+        if isinstance(verification, dict):
+            updated["verification"] = verification
+        self.store.put(updated)
+        return updated
 
     def recover_approval_if_written(
         self,
@@ -435,6 +490,10 @@ class AutomationPublisher:
             return self._mark_withdrawn(job)
         if is_terminal_publication(job):
             return job
+        if verification_status(job) != "verified":
+            updated = {**job, "last_error": "write-unverified", "updated_at": _now()}
+            self.store.put(updated)
+            return updated
         if job.get("state") not in {"pending", "failed"}:
             return job
         state, reason = self._post_write_state(job)
@@ -498,6 +557,8 @@ class AutomationPublisher:
         """Schedule up to three delayed attempts after the inline publication."""
         if self.store.get_withdrawal(job["careplan_id"]) is not None:
             self._mark_withdrawn(job)
+            return
+        if verification_status(job) != "verified":
             return
         if job.get("state") != "pending" or is_terminal_publication(job):
             return
@@ -581,8 +642,6 @@ class AutomationPublisher:
             if self.store.get_withdrawal(job["careplan_id"]):
                 self._mark_withdrawn(job)
                 continue
-            if is_terminal_publication(job):
-                continue
             if job.get("state") == "approving":
                 recovered, lookup_ok = self.recover_approval_if_written(job, fhir_client)
                 if not lookup_ok:
@@ -590,6 +649,8 @@ class AutomationPublisher:
                 if recovered is not None:
                     job = recovered
                 else:
+                    if not self._destination_allows_replay(job, fhir_client):
+                        continue
                     from acp_writer.nodes.fhir_server_writer import _get_auth_headers
 
                     try:
@@ -605,6 +666,11 @@ class AutomationPublisher:
                     except (requests.RequestException, ValueError) as exc:
                         logger.warning('Could not resume approval job exception_type=%s (details redacted)', type(exc).__name__)
                         continue
+            # Verify every written job before publication is considered —
+            # including plans with no automations, and including jobs whose
+            # publication already reached a terminal state.
+            if job.get("server_ids") and verification_status(job) not in {"verified", "failed"}:
+                job = self._verify_written(job, fhir_client)
             if (
                 job.get("state") in {"pending", "failed"}
                 and job.get("publish_attempts", 0) < 4
@@ -612,6 +678,74 @@ class AutomationPublisher:
                 result = self.publish(job, automation_client)
                 if result.get("state") == "pending":
                     self.schedule_retries(result, automation_client)
+
+    @trace_safe(name="automation.publication.destination_allows_replay")
+    def _destination_allows_replay(self, job: dict, fhir_client: Any) -> bool:
+        """Refuse to replay a transaction whose signed destination is not ours."""
+        from acp_writer.nodes.fhir_server_writer import AuthUnavailable, _get_auth_headers
+        from acp_writer.services.write_verification import (
+            DestinationUnreachable,
+            check_destination,
+        )
+        from fastapi import HTTPException
+
+        record = job.get("approval_record")
+        if not isinstance(record, dict):
+            logger.warning(
+                'Not replaying approval job %s: no signed approval record', job.get("job_id"),
+            )
+            return False
+        try:
+            headers = _get_auth_headers()
+            check_destination(
+                record, job.get("bundle") or {},
+                base_url=self.fhir_url, headers=headers, get=fhir_client.get,
+            )
+        except DestinationUnreachable:
+            logger.warning(
+                'Not replaying approval job %s: destination unreachable', job.get("job_id"),
+            )
+            return False
+        except HTTPException as exc:
+            code = (exc.detail or {}).get("error") if isinstance(exc.detail, dict) else None
+            logger.warning(
+                'Not replaying approval job %s: destination refused code=%s',
+                job.get("job_id"), code,
+            )
+            return False
+        except AuthUnavailable:
+            logger.warning(
+                'Not replaying approval job %s: auth unavailable', job.get("job_id"),
+            )
+            return False
+        return True
+
+    @trace_safe(name="automation.publication.verify_written")
+    def _verify_written(self, job: dict, fhir_client: Any) -> dict:
+        """Read the written plan back, store the result, and return the job."""
+        from acp_writer.nodes.fhir_server_writer import AuthUnavailable, _get_auth_headers
+        from acp_writer.services.write_verification import verify_written_references
+
+        try:
+            headers = _get_auth_headers()
+            verification = verify_written_references(
+                job.get("bundle") or {},
+                job.get("server_ids") or {},
+                base_url=self.fhir_url,
+                headers=headers,
+                get=fhir_client.get,
+            )
+        except AuthUnavailable:
+            verification = {"status": "unavailable", "checked": 0, "unresolved": []}
+        except Exception as exc:
+            logger.warning(
+                'Could not verify written plan job_id=%s exception_type=%s (details redacted)',
+                job.get("job_id"), type(exc).__name__,
+            )
+            verification = {"status": "unavailable", "checked": 0, "unresolved": []}
+        updated = {**job, "verification": verification, "updated_at": _now()}
+        self.store.put(updated)
+        return updated
 
 
 _publisher = AutomationPublisher()

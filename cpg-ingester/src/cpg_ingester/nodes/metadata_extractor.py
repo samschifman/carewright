@@ -146,6 +146,10 @@ def metadata_extractor(state: dict) -> dict:
         except ValueError:
             logger.warning("Invalid grading_system value: %s", grading_str)
 
+    supersedes = raw.get("supersedes")
+    if isinstance(supersedes, str):
+        supersedes = [supersedes]
+
     try:
         metadata = CPGMetadata(
             cpg_id=raw.get("cpg_id") or "UNKNOWN",
@@ -157,7 +161,7 @@ def metadata_extractor(state: dict) -> dict:
             issuing_body=raw.get("issuing_body"),
             grading_system=grading_enum,
             scope=raw.get("scope"),
-            supersedes=raw.get("supersedes"),
+            supersedes=supersedes,
         )
     except Exception as e:
         logger.error("CPGMetadata validation failed: %s", e)

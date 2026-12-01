@@ -39,7 +39,10 @@ def test_engine_feature_rejection_preserves_messages(rejected_engine):
 
 
 @pytest.mark.parametrize("app", [api.app, decision_engine_app])
-@pytest.mark.parametrize("query", ["", "?validate_only=true", "?replace=true"])
+@pytest.mark.parametrize(
+    "query",
+    ["?source_cpg=CPG-X", "?validate_only=true", "?source_cpg=CPG-X&replace=true"],
+)
 def test_deployment_refuses_unsafe_model_without_storing(app, query, rejected_engine):
     response = TestClient(app).post("/api/v1/decisions/models" + query, content=DMN)
     assert response.status_code == 400
@@ -50,6 +53,7 @@ def test_deployment_refuses_unsafe_model_without_storing(app, query, rejected_en
 def test_feature_rejection_does_not_replace_an_existing_model(rejected_engine):
     previous = {"dmn_xml": "previous model"}
     api._dynamic_models["unsafe"] = previous
-    response = TestClient(api.app).post("/api/v1/decisions/models?replace=true", content=DMN)
+    response = TestClient(api.app).post(
+        "/api/v1/decisions/models?source_cpg=CPG-X&replace=true", content=DMN)
     assert response.status_code == 400
     assert api._dynamic_models["unsafe"] is previous

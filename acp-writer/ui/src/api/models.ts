@@ -18,9 +18,16 @@ export type ReviewDecision = S["ReviewDecision"];
 export type ReviewAction = S["ReviewAction"];
 export type ReviewerRef = S["ReviewerRef"];
 export type FeedbackItem = S["FeedbackItem"];
+export type ReviewFinding = S["ReviewFinding"];
 
 export type PatientSummary = S["PatientSummary"];
 export type CodedItem = S["CodedItem"];
+export type PatientAllergy = S["PatientAllergy"];
+export type SafetyReview = S["SafetyReview"];
+export type AllergySafetyEntry = S["AllergySafetyEntry"];
+
+export type DecisionSummary = S["DecisionSummary"];
+export type DecisionInput = S["DecisionInput"];
 
 export type PlanGoal = S["PlanGoal"];
 export type PlanActivity = S["PlanActivity"];

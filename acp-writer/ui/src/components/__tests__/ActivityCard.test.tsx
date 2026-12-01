@@ -63,6 +63,88 @@ describe("ActivityCard", () => {
     expect(screen.getByText("Review weekly")).toBeInTheDocument();
   });
 
+  it("shows the guideline title and version and the recommendation source", () => {
+    render(
+      <ActivityCard
+        activity={{
+          id: "a5",
+          description: "Start a statin",
+          sourceCpg: "CPG-A",
+          sourceRecommendationId: "rec-a",
+          sourceRecommendationIds: ["rec-a"],
+          sourceGuideline: {
+            cpgId: "CPG-A",
+            title: "Lipid guideline",
+            version: "2026.1",
+          },
+          sourceRecommendations: [{
+            id: "rec-a",
+            title: "Statin therapy",
+            section: "Pharmacologic treatment",
+            pages: "pp. 4-6",
+            text: "Start a moderate-intensity statin.",
+          }],
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /provenance/i }));
+    expect(screen.getByText("Lipid guideline (2026.1)")).toBeInTheDocument();
+    expect(screen.getByText("Statin therapy")).toBeInTheDocument();
+    expect(screen.getByText("Pharmacologic treatment · pp. 4-6")).toBeInTheDocument();
+    expect(screen.getByText("Source text")).toBeInTheDocument();
+    expect(screen.getByText("Start a moderate-intensity statin.")).toBeInTheDocument();
+  });
+
+  it("says version not recorded when the guideline has no version", () => {
+    render(
+      <ActivityCard
+        activity={{
+          id: "a6",
+          description: "Activity",
+          sourceCpg: "CPG-A",
+          sourceGuideline: { cpgId: "CPG-A", title: "Lipid guideline" },
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /provenance/i }));
+    expect(
+      screen.getByText("Lipid guideline (version not recorded)"),
+    ).toBeInTheDocument();
+  });
+
+  it("opens provenance by default when the item has a citation finding", () => {
+    render(
+      <ActivityCard
+        highlightProvenance
+        activity={{
+          id: "a7",
+          description: "Activity",
+          sourceCpg: "CPG-A",
+          sourceGuideline: { cpgId: "CPG-A", title: "Lipid guideline" },
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: /provenance/i }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps provenance collapsed by default without a finding", () => {
+    render(
+      <ActivityCard
+        activity={{
+          id: "a8",
+          description: "Activity",
+          sourceCpg: "CPG-A",
+          sourceGuideline: { cpgId: "CPG-A", title: "Lipid guideline" },
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: /provenance/i }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("renders without any optional fields", () => {
     render(<ActivityCard activity={{ id: "a3", description: "Bare activity" }} />);
     expect(screen.getByText("Bare activity")).toBeInTheDocument();

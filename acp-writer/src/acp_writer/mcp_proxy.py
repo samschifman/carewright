@@ -13,6 +13,7 @@ import logging
 import os
 
 import requests
+from acp_writer.decision_registry import DeployError, deploy_model
 from acp_writer.store.embedding import FakeEmbeddingProvider
 from acp_writer.store.guidelines_store import GuidelinesStore
 from acp_writer.store.vector_store import InMemoryVectorStore
@@ -22,6 +23,7 @@ from cpg_contracts import (
     Recommendation,
     RecommendationBundle,
     RecommendationSearchRequest,
+    require_supported_contract_version,
 )
 from cpg_contracts.decisions import normalize_decision_model_summary
 from cpg_contracts.tracing import trace_safe
@@ -54,18 +56,33 @@ def _parse_dmn_metadata(dmn_xml: str) -> DecisionModelSummary:
 
 @mcp.tool()
 @trace_safe(name="mcp_deploy_decision_model")
-def deploy_decision_model(dmn_xml: str) -> str:
-    """Deploy a DMN decision model to the care plan writer's internal decision engine."""
-    summary = normalize_decision_model_summary(_parse_dmn_metadata(dmn_xml))
-    _dynamic_models[summary.id] = {"summary": summary, "dmn_xml": dmn_xml}
-    return json.dumps(summary.model_dump(mode="json"))
+def deploy_decision_model(dmn_xml: str, source_cpg: str | None = None) -> str:
+    """Deploy a DMN decision model owned by the given guideline."""
+    from acp_writer.api import _validate_dmn_with_engine
+
+    try:
+        result = deploy_model(
+            dmn_xml,
+            source_cpg=source_cpg,
+            models=_dynamic_models,
+            parse=lambda xml: normalize_decision_model_summary(_parse_dmn_metadata(xml)),
+            validate=_validate_dmn_with_engine,
+        )
+    except DeployError as exc:
+        return json.dumps(exc.body)
+    return json.dumps(result)
 
 
 @mcp.tool()
 @trace_safe(name="mcp_list_decision_models")
 def list_decision_models() -> str:
     """List all decision models currently deployed."""
-    models = [m["summary"].model_dump(mode="json") for m in _dynamic_models.values()]
+    models = [
+        {**m["summary"].model_dump(mode="json"),
+         "engine_validated": m.get("engine_validated", True),
+         "content_digest": m.get("content_digest")}
+        for m in _dynamic_models.values()
+    ]
     return json.dumps(models)
 
 
@@ -116,6 +133,7 @@ def generate_careplan(ips_bundle: dict) -> str:
 @trace_safe(name="mcp_register_guideline")
 def register_guideline(metadata: dict) -> str:
     """Register a CPG guideline's metadata."""
+    require_supported_contract_version(metadata)
     cpg = CPGMetadata.model_validate(metadata)
     result = _guidelines_store.register(cpg)
     return json.dumps(result.model_dump(mode="json"))
@@ -134,6 +152,7 @@ def ingest_recommendation(recommendation: dict) -> str:
 @trace_safe(name="mcp_ingest_recommendation_batch")
 def ingest_recommendation_batch(bundle: dict) -> str:
     """Ingest a batch of recommendations from a RecommendationBundle."""
+    require_supported_contract_version(bundle)
     rb = RecommendationBundle.model_validate(bundle)
     _vector_store.add_batch(rb.recommendations)
     return json.dumps({

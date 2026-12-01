@@ -40,15 +40,24 @@ def test_pipeline_does_not_export_patient_values(tmp_path, monkeypatch, caplog, 
             raise ValueError(SENTINELS[1])
         monkeypatch.setattr(pipeline, 'fhir_bundle_generator', failed_node)
     metadata = SimpleNamespace(
-        cpg_id='synthetic-cpg', title='Synthetic guideline', scope=[],
+        cpg_id='synthetic-cpg', title='Synthetic guideline', scope='Synthetic scope',
         model_dump=lambda **kwargs: {'cpg_id': 'synthetic-cpg'},
     )
     store = SimpleNamespace(list_all=lambda: [metadata])
     vector = SimpleNamespace(count=lambda: 0)
-    monkeypatch.setattr('acp_writer.nodes.guideline_resolver._condition_matches_scope', lambda *args: True)
+    monkeypatch.setattr(
+        'acp_writer.nodes.guideline_resolver.match_condition_to_scope',
+        lambda *args: {
+            'basis': 'display-tokens',
+            'display': 'synthetic',
+            'system': 'urn:synthetic',
+            'code': 'synthetic',
+            'reference': None,
+        },
+    )
     monkeypatch.setattr('acp_writer.nodes.guideline_resolver.DECISION_ENGINE_URL', '')
     bundle = {'resourceType': 'Bundle', 'entry': [
-        {'resource': {'resourceType': 'Patient', 'id': 'synthetic', 'name': [{'text': SENTINELS[0]}]}},
+        {'resource': {'resourceType': 'Patient', 'id': 'synthetic', 'name': [{'text': SENTINELS[0]}], 'identifier': [{'system': 'urn:synthetic', 'value': 'synthetic-1'}]}},
         {'resource': {'resourceType': 'Condition', 'id': 'synthetic-condition', 'code': {'text': 'Synthetic condition', 'coding': [{'system': 'urn:synthetic', 'code': 'synthetic'}]}}},
         {'resource': {'resourceType': 'Observation', 'id': 'synthetic-note', 'note': [{'text': SENTINELS[1]}]}},
     ]}

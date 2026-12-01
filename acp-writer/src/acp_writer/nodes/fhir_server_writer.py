@@ -27,6 +27,10 @@ from acp_writer.services.ai_transparency import (
     apply_approval_transition,
 )
 from acp_writer.state import CarePlanComposerState
+from acp_writer.services.write_verification import (
+    DestinationUnreachable,
+    check_destination,
+)
 from cpg_contracts.tracing import trace_safe
 
 if TYPE_CHECKING:
@@ -41,6 +45,10 @@ FHIR_CLIENT_SECRET = os.environ.get("FHIR_CLIENT_SECRET", "")
 _care_plans: dict[str, dict] = {}
 
 _token_cache: dict[str, str | float] = {"token": "", "expires_at": 0.0}
+
+
+class AuthUnavailable(Exception):
+    """Credentials are configured but no token could be obtained."""
 
 
 def _get_auth_headers() -> dict[str, str]:
@@ -76,22 +84,43 @@ def _get_auth_headers() -> dict[str, str]:
         return {"Authorization": f"Bearer {_token_cache['token']}"}
     except Exception as e:
         logger.warning('Failed to acquire FHIR OAuth token exception_type=%s (details redacted)', type(e).__name__)
-        return {}
+        raise AuthUnavailable() from None
 
 
-def _parse_server_ids(bundle: dict, response_data: dict) -> dict[str, str]:
-    """Map urn:uuid: fullUrls to server-assigned IDs from a transaction response."""
+def _location_reference(location: str) -> str | None:
+    """``Type/id`` from a relative or absolute transaction location."""
+    if not isinstance(location, str) or not location:
+        return None
+    path = location
+    if "://" in path:
+        from urllib.parse import urlsplit
+        path = urlsplit(path).path
+    parts = [part for part in path.split("/") if part]
+    if "_history" in parts:
+        parts = parts[:parts.index("_history")]
+    if len(parts) < 2:
+        return None
+    return f"{parts[-2]}/{parts[-1]}"
+
+
+def _parse_server_ids(bundle: dict, response_data: dict) -> dict[str, str] | None:
+    """Map urn:uuid: fullUrls to server-assigned IDs from a transaction response.
+
+    ``None`` means the response shape does not match the request; the caller
+    must not guess an id map.
+    """
     id_map: dict[str, str] = {}
     request_entries = bundle.get("entry", [])
     response_entries = response_data.get("entry", [])
+    if not isinstance(response_entries, list) or len(response_entries) != len(request_entries):
+        return None
     for req_entry, resp_entry in zip(request_entries, response_entries):
         full_url = req_entry.get("fullUrl", "")
         location = resp_entry.get("response", {}).get("location", "")
-        if full_url and location:
-            parts = location.split("/")
-            if len(parts) >= 2:
-                server_ref = f"{parts[0]}/{parts[1]}"
-                id_map[full_url] = server_ref
+        server_ref = _location_reference(location)
+        if not full_url or server_ref is None:
+            return None
+        id_map[full_url] = server_ref
     return id_map
 
 
@@ -123,6 +152,28 @@ def _update_on_server(server_ref: str, resource: dict) -> bool:
     except requests.RequestException as e:
         logger.warning('FHIR server unavailable for PUT exception_type=%s (details redacted)', type(e).__name__)
         return False
+    except AuthUnavailable:
+        logger.warning('FHIR server PUT skipped: no OAuth token')
+        return False
+
+
+def _read_on_server(server_ref: str) -> dict | None:
+    """Read the server's copy of a resource so an update does not overwrite it."""
+    url = f"{FHIR_SERVER_URL}/{server_ref}"
+    try:
+        headers = {"Accept": "application/fhir+json", **_get_auth_headers()}
+        response = requests.get(url, headers=headers, timeout=30)
+        if response.status_code != 200:
+            logger.warning('FHIR server read failed status=%s', response.status_code)
+            return None
+        resource = response.json()
+        return resource if isinstance(resource, dict) else None
+    except (requests.RequestException, ValueError, AuthUnavailable) as exc:
+        logger.warning(
+            'FHIR server read unavailable exception_type=%s (details redacted)',
+            type(exc).__name__,
+        )
+        return None
 
 
 @trace_safe(name="fhir_server_writer")
@@ -139,6 +190,7 @@ def fhir_server_writer(state: CarePlanComposerState) -> dict:
     careplan_id = state.get("careplan_id") or str(uuid.uuid4())
     _set_careplan_identifier(bundle, careplan_id)
     initial_status = "active" if state.get("approved", False) else "draft"
+    approval_record = state.get("approval_record")
 
     approval_job = None
     if initial_status == "active":
@@ -152,12 +204,13 @@ def fhir_server_writer(state: CarePlanComposerState) -> dict:
             careplan_id, bundle, reviewer,
             patient_reference=state.get("patient_reference", ""),
             issuer=state.get("issuer", ""),
+            approval_record=approval_record if isinstance(approval_record, dict) else None,
         )
 
     _care_plans[careplan_id] = {
         "id": careplan_id,
         "bundle": bundle,
-        "status": initial_status,
+        "status": initial_status if initial_status == "draft" else "approved-undelivered",
         "patient_reference": state.get("patient_reference", ""),
         "issuer": state.get("issuer", ""),
         "patient_name": _extract_patient_name(bundle),
@@ -175,17 +228,53 @@ def fhir_server_writer(state: CarePlanComposerState) -> dict:
             "delivery_status": "draft",
         }
 
+    if isinstance(approval_record, dict):
+        try:
+            try:
+                auth_headers = _get_auth_headers()
+            except AuthUnavailable:
+                delivery = {
+                    "delivery_status": "error",
+                    "delivery_error": "ehr-auth-failed",
+                    "fhir_server_response": {},
+                    "server_ids": {},
+                }
+                _care_plans[careplan_id].update(delivery)
+                return {"careplan_id": careplan_id, **delivery}
+            check_destination(
+                approval_record, bundle,
+                base_url=FHIR_SERVER_URL, headers=auth_headers,
+            )
+        except DestinationUnreachable as exc:
+            delivery = {
+                "delivery_status": "error",
+                "delivery_error": exc.code,
+                "fhir_server_response": {},
+                "server_ids": {},
+            }
+            _care_plans[careplan_id].update(delivery)
+            logger.warning('Destination check could not reach the EHR code=%s', exc.code)
+            return {"careplan_id": careplan_id, **delivery}
+
     publication = None
+    record_job = approval_job
     resumed = _resume_existing_approval(approval_job) if approval_job and _was_existing else None
     if resumed is None:
         delivery = _post_bundle(bundle)
     else:
-        delivery, publication = resumed
+        delivery, record_job, publication = resumed
+    if delivery.get("delivery_status") == "delivered":
+        delivery["verification"] = _verify_delivery(bundle, delivery)
+        _care_plans[careplan_id]["verification"] = delivery["verification"]
+        _care_plans[careplan_id]["status"] = "active"
     _care_plans[careplan_id].update(delivery)
-    if approval_job is not None and delivery.get("delivery_status") == "delivered" and publication is None:
-        publication = _record_and_publish(approval_job, delivery)
-        _care_plans[careplan_id]["automation_publication"] = publication
-    elif publication is not None:
+    if (
+        record_job is not None
+        and delivery.get("delivery_status") == "delivered"
+        and publication is None
+    ):
+        publication = _record_and_publish(record_job, delivery)
+    if publication is not None:
         _care_plans[careplan_id]["automation_publication"] = publication
     if output_dir and delivery.get("fhir_server_response"):
         write_artifact(output_dir, "fhir-server-response.json", delivery["fhir_server_response"])
@@ -200,7 +289,16 @@ def fhir_server_writer(state: CarePlanComposerState) -> dict:
 def _post_bundle(bundle: dict) -> dict:
     """Post one transaction Bundle and return delivery metadata."""
     try:
-        headers = {"Content-Type": "application/fhir+json", **_get_auth_headers()}
+        try:
+            auth = _get_auth_headers()
+        except AuthUnavailable:
+            return {
+                "fhir_server_response": {},
+                "delivery_status": "error",
+                "delivery_error": "ehr-auth-failed",
+                "server_ids": {},
+            }
+        headers = {"Content-Type": "application/fhir+json", **auth}
         r = requests.post(
             FHIR_SERVER_URL,
             json=bundle,
@@ -217,8 +315,8 @@ def _post_bundle(bundle: dict) -> dict:
                     "fhir_server_response": {},
                     "delivery_status": "stored_locally",
                     "server_status_code": r.status_code,
+                    "delivery_error": "ehr-response-unreadable",
                     "server_ids": {},
-                    "error": "FHIR transaction response was not valid JSON",
                 }
             response_data = {}
 
@@ -237,6 +335,15 @@ def _post_bundle(bundle: dict) -> dict:
             else:
                 logger.info('  Response body (details redacted)')
             server_ids = _parse_server_ids(bundle, response_data)
+            if server_ids is None:
+                logger.warning("FHIR transaction response shape does not match the request")
+                return {
+                    "fhir_server_response": response_data,
+                    "delivery_status": "stored_locally",
+                    "server_status_code": r.status_code,
+                    "delivery_error": "ehr-response-shape",
+                    "server_ids": {},
+                }
             return {
                 "fhir_server_response": response_data,
                 "delivery_status": "delivered",
@@ -253,6 +360,7 @@ def _post_bundle(bundle: dict) -> dict:
                 "fhir_server_response": response_data,
                 "delivery_status": "stored_locally",
                 "server_status_code": r.status_code,
+                "delivery_error": "ehr-auth-rejected",
                 "server_ids": {},
             }
         else:
@@ -261,7 +369,7 @@ def _post_bundle(bundle: dict) -> dict:
                 "fhir_server_response": response_data,
                 "delivery_status": "error",
                 "server_status_code": r.status_code,
-                "error": r.text[:500],
+                "delivery_error": "ehr-rejected",
                 "server_ids": {},
             }
 
@@ -270,6 +378,7 @@ def _post_bundle(bundle: dict) -> dict:
         return {
             "fhir_server_response": {},
             "delivery_status": "stored_locally",
+            "delivery_error": "ehr-unreachable",
             "server_ids": {},
         }
 
@@ -296,6 +405,38 @@ def _automation_revisions(bundle: dict) -> list[dict[str, str]]:
     return sorted(revisions, key=lambda item: item["automation_id"])
 
 
+@trace_safe(name="fhir_server_writer.verify_delivery")
+def _verify_delivery(bundle: dict, delivery: dict) -> dict:
+    """Read the written plan back and resolve every approved reference."""
+    from acp_writer.services.write_verification import verify_written_references
+
+    server_ids = delivery.get("server_ids") or {}
+    if not server_ids:
+        return {
+            "status": "unavailable",
+            "checked": 0,
+            "unresolved": [{
+                "from": "bundle", "path": "entry", "reference": "",
+                "reason": "id-map-incomplete",
+            }],
+        }
+    try:
+        auth = _get_auth_headers()
+    except AuthUnavailable:
+        return {"status": "unavailable", "checked": 0, "unresolved": []}
+    try:
+        return verify_written_references(
+            bundle, server_ids,
+            base_url=FHIR_SERVER_URL, headers=auth,
+        )
+    except Exception as exc:
+        logger.warning(
+            'Could not verify written plan exception_type=%s (details redacted)',
+            type(exc).__name__,
+        )
+        return {"status": "unavailable", "checked": 0, "unresolved": []}
+
+
 @trace_safe(name="fhir_server_writer.start_approval_job", ids=('careplan_id',))
 def _start_approval_job(
     careplan_id: str,
@@ -304,6 +445,7 @@ def _start_approval_job(
     *,
     patient_reference: str = "",
     issuer: str = "",
+    approval_record: dict | None = None,
 ) -> tuple[dict, bool]:
     """Persist the approved bundle, and who may read it, before any FHIR transaction is sent."""
     from acp_writer.services.automation_publisher import get_publisher
@@ -316,12 +458,18 @@ def _start_approval_job(
         bundle=bundle,
         patient_reference=patient_reference,
         issuer=issuer,
+        approval_record=approval_record,
     )
 
 
 @trace_safe(name="fhir_server_writer.resume_existing_approval")
-def _resume_existing_approval(job: dict) -> tuple[dict, dict] | None:
-    """Recover an approving job before re-sending its transaction bundle."""
+def _resume_existing_approval(job: dict) -> tuple[dict, dict | None, dict | None] | None:
+    """Recover an approving job before re-sending its transaction bundle.
+
+    Returns ``(delivery, job_to_record, publication)``. The caller verifies the
+    write and records it against ``job_to_record`` before it publishes, so no
+    automation is sent for a write that was not read back.
+    """
     from acp_writer.services.automation_publisher import (
         get_publisher,
         is_terminal_publication,
@@ -335,7 +483,7 @@ def _resume_existing_approval(job: dict) -> tuple[dict, dict] | None:
             "fhir_server_response": result.get("transaction_response", {}),
             "server_ids": result.get("server_ids", {}),
         }
-        return delivery, _publication_view(result)
+        return delivery, None, _publication_view(result)
 
     if job.get("state") == "approving":
         recovered, lookup_ok = publisher.recover_approval_if_written(job)
@@ -347,6 +495,7 @@ def _resume_existing_approval(job: dict) -> tuple[dict, dict] | None:
                     "server_ids": {},
                     "error": "FHIR recovery lookup failed; transaction was not re-sent",
                 },
+                None,
                 {"status": "approving", "attempts": job.get("publish_attempts", 0)},
             )
         if recovered is None:
@@ -356,7 +505,7 @@ def _resume_existing_approval(job: dict) -> tuple[dict, dict] | None:
             "fhir_server_response": {},
             "server_ids": recovered.get("server_ids", {}),
         }
-        return delivery, _publish_pending(recovered)
+        return delivery, recovered, None
 
     if job.get("server_ids"):
         delivery = {
@@ -365,15 +514,15 @@ def _resume_existing_approval(job: dict) -> tuple[dict, dict] | None:
             "server_ids": job["server_ids"],
         }
         if job.get("state") in {"pending", "failed"} and job.get("publication_payload"):
-            return delivery, _publish_pending(job)
-        return delivery, _publication_view(job)
+            return delivery, job, None
+        return delivery, None, _publication_view(job)
     if is_terminal_publication(job):
         delivery = {
             "delivery_status": "stored_locally",
             "fhir_server_response": job.get("transaction_response", {}),
             "server_ids": {},
         }
-        return delivery, _publication_view(job)
+        return delivery, None, _publication_view(job)
     return None
 
 
@@ -384,8 +533,12 @@ def _record_and_publish(job: dict, delivery: dict) -> dict:
 
     publisher = get_publisher()
     response = delivery.get("fhir_server_response") or {}
+    verification = delivery.get("verification")
     try:
-        pending = publisher.record_write(job, response)
+        if not response and job.get("server_ids"):
+            pending = publisher.attach_verification(job, verification)
+        else:
+            pending = publisher.record_write(job, response, verification=verification)
     except ValueError as exc:
         logger.warning('Approval job failed job_id=%s exception_type=%s', job.get('job_id'), type(exc).__name__)
         return {
@@ -442,6 +595,17 @@ def _extract_patient_name(bundle: dict) -> str:
     return ""
 
 
+def _careplan_subject_reference(bundle: dict) -> str:
+    for entry in bundle.get("entry", []):
+        resource = entry.get("resource", {})
+        if resource.get("resourceType") != "CarePlan":
+            continue
+        reference = (resource.get("subject") or {}).get("reference")
+        if isinstance(reference, str):
+            return reference
+    return ""
+
+
 def get_care_plan(careplan_id: str) -> dict | None:
     return _care_plans.get(careplan_id)
 
@@ -469,14 +633,22 @@ def rehydrate_care_plans_from_jobs() -> int:
         # The approval's own patient and issuer decide who may read the plan.
         # Jobs written before those were recorded fall back to the patient the
         # FHIR server assigned and carry no issuer.
-        patient_reference = job.get("patient_reference") or next(
-            (value for value in server_ids.values() if isinstance(value, str) and value.startswith("Patient/")),
-            "",
+        patient_reference = (
+            job.get("patient_reference")
+            or next(
+                (value for value in server_ids.values()
+                 if isinstance(value, str) and value.startswith("Patient/")),
+                "",
+            )
+            or _careplan_subject_reference(bundle)
         )
         _care_plans[careplan_id] = {
             "id": careplan_id,
             "bundle": bundle,
-            "status": "entered-in-error" if withdrawn else "active",
+            "status": (
+                "entered-in-error" if withdrawn
+                else ("active" if server_ids else "approved-undelivered")
+            ),
             "patient_reference": patient_reference,
             "issuer": job.get("issuer") or "",
             "patient_name": _extract_patient_name(bundle),
@@ -485,6 +657,7 @@ def rehydrate_care_plans_from_jobs() -> int:
             "delivery_status": "delivered" if server_ids else "stored_locally",
             "fhir_server_response": job.get("transaction_response", {}),
             "automation_publication": _publication_view(job),
+            "verification": job.get("verification"),
         }
         restored += 1
     return restored
@@ -581,27 +754,36 @@ def approve_care_plan(
     bundle = cp.get("bundle", {})
     reviewer_context = reviewer or default_reviewer()
     apply_approval_transition(bundle, reviewer_context)
-    cp["status"] = "active"
+    cp["status"] = "approved-undelivered"
     job, was_existing = _start_approval_job(
         careplan_id, bundle, reviewer_context,
         patient_reference=cp.get("patient_reference", ""),
         issuer=cp.get("issuer", ""),
     )
     resumed = _resume_existing_approval(job) if was_existing else None
+    record_job = job
+    publication = None
     if resumed is None:
         delivery = _post_bundle(bundle)
-        publication = None
     else:
-        delivery, publication = resumed
+        delivery, record_job, publication = resumed
+    if delivery.get("delivery_status") == "delivered":
+        delivery["verification"] = _verify_delivery(bundle, delivery)
+        cp["verification"] = delivery["verification"]
+        cp["status"] = "active"
     cp.update(delivery)
     if publication is None:
         publication = {"status": "approving", "attempts": 0}
-    if delivery.get("delivery_status") == "delivered" and publication.get("status") == "approving":
-        publication = _record_and_publish(job, delivery)
+    if (
+        record_job is not None
+        and delivery.get("delivery_status") == "delivered"
+        and publication.get("status") == "approving"
+    ):
+        publication = _record_and_publish(record_job, delivery)
     cp["automation_publication"] = publication
     return {
         "id": careplan_id,
-        "status": "active",
+        "status": cp["status"],
         "delivery_status": delivery["delivery_status"],
         "fhir_server_status": delivery.get("server_status_code"),
         "automation_publication": publication,
@@ -632,8 +814,16 @@ def reject_care_plan(careplan_id: str, reason: str) -> dict | None:
             careplan_resource = resource
 
     server_ref = _find_careplan_server_id(cp.get("server_ids", {}))
-    if server_ref and careplan_resource:
-        _update_on_server(server_ref, careplan_resource)
+    if server_ref:
+        server_careplan = _read_on_server(server_ref)
+        if server_careplan is not None:
+            server_careplan["status"] = "entered-in-error"
+            notes = server_careplan.get("note", [])
+            notes.append({"text": f"Rejected: {reason}"})
+            server_careplan["note"] = notes
+            _update_on_server(server_ref, server_careplan)
+        else:
+            logger.info("Could not read the server CarePlan — server-side update skipped")
     elif careplan_resource:
         logger.info("No server ID for CarePlan — server-side update skipped (local only)")
 

@@ -215,3 +215,19 @@ class TestMetadataExtractor:
                 result = metadata_extractor(state)
 
             assert result["cpg_metadata"]["contract_version"] == CONTRACT_VERSION
+
+    def test_coerces_a_string_supersedes_to_a_list(self):
+        response = json.dumps({
+            "cpg_id": "TEST-001",
+            "title": "Test Guideline",
+            "supersedes": "SYN-HTN-2025-001",
+        })
+        mock_llm = MagicMock()
+        mock_llm.invoke = MagicMock(return_value=MagicMock(content=response))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state = {"markdown": "content", "output_dir": tmpdir}
+            with patch("cpg_ingester.nodes.metadata_extractor.get_llm", return_value=mock_llm):
+                result = metadata_extractor(state)
+
+        assert result["cpg_metadata"]["supersedes"] == ["SYN-HTN-2025-001"]

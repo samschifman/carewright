@@ -1,10 +1,14 @@
 import { http, HttpResponse } from "msw";
 import type { ReviewAction } from "@app/api/models";
 import {
+  advisoryFinding,
   browserSession,
   carePlanDetail,
   carePlanSummaries,
+  runAllergiesUnavailable,
   runAwaitingReview,
+  runBlockedWithoutCarePlan,
+  runNoAllergies,
   runCompleted,
   runRunning,
   runSummaries,
@@ -47,15 +51,27 @@ export const handlers = [
       });
     }
     if (params.runId === "run-review") return HttpResponse.json(runAwaitingReview);
+    if (params.runId === "run-no-allergies") return HttpResponse.json(runNoAllergies);
+    if (params.runId === "run-allergies-unavailable") {
+      return HttpResponse.json(runAllergiesUnavailable);
+    }
+    if (params.runId === "run-blocked") return HttpResponse.json(runBlockedWithoutCarePlan);
     if (params.runId === "run-done") return HttpResponse.json(runCompleted);
     return HttpResponse.json(runRunning);
   }),
 
   http.delete(`${B}/runs/:runId`, ({ request }) => request.headers.get("X-CSRF-Token") === browserSession.csrfToken ? new HttpResponse(null, { status: 204 }) : HttpResponse.json({ error: "csrf" }, { status: 403 })),
 
-  http.post(`${B}/runs/:runId/review/careplan`, async ({ request }) => {
+  http.post(`${B}/runs/:runId/review/careplan`, async ({ request, params }) => {
     if (request.headers.get("X-CSRF-Token") !== browserSession.csrfToken) return HttpResponse.json({ error: "csrf" }, { status: 403 });
     const body = (await request.json()) as ReviewAction;
+    if (
+      params.runId === "run-review" &&
+      body.decision === "approve" &&
+      !(body.acknowledgedFindings ?? []).includes(advisoryFinding.id)
+    ) {
+      return HttpResponse.json({ error: "findings-unacknowledged" }, { status: 409 });
+    }
     // approve -> completed; request_changes -> back to running
     return HttpResponse.json(
       body.decision === "approve" ? runCompleted : runRunning,

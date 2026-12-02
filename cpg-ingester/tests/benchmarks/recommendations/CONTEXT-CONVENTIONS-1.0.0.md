@@ -1,7 +1,7 @@
 # Clinical-context annotation convention
 
-ID: `recommendation-clinical-context`  
-Version: `1.0.0`  
+ID: `recommendation-clinical-context`
+Version: `1.0.0`
 2026-11-10. Implements the approved requirement from
 the source-review packet retained in the private frozen bundle. The exact v0.10
 reference package was approved on 2026-11-10; see [the corpus guide](CORPUS.md). This supplements

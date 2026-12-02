@@ -1,0 +1,166 @@
+{
+  "version": "0.10.0",
+  "case_root": "cases",
+  "cases": [
+    {
+      "case_id": "nice-ng238-s01",
+      "corpus": "nice-ng238",
+      "source_digests": {
+        "case": "3bfa192155a5d575030404a0b63d7fe1c844ae6b6b65251b3bff6912ae3cc6d5",
+        "golden": "3d900bdd261fda0fbbb2028e72efc80c5458a7aae6e42a9e5e9f9f1b60b01778",
+        "source": "3430e31428217279736bc916971c156b6ca2dc6651b69728458b3227be7b6dee"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "nice-ng238-s02",
+      "corpus": "nice-ng238",
+      "source_digests": {
+        "case": "09300eae1b9b9e729bc0a0bdaef27b1f35e62789f8c15f82ef873f5ef0f928bb",
+        "golden": "bd94bcf99c893cb009275db94b58f5c426580814f39338add6e55f950fef5b9a",
+        "source": "c68ce301b26d2d76f8c7882147f2eecdbb907dc24ecb8fc0219666c55d5f1090"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "nice-ng238-s03",
+      "corpus": "nice-ng238",
+      "source_digests": {
+        "case": "ccc08ec8b0f932058250709efaf1f1d149353c31f8975f8fab959ad048d83f09",
+        "golden": "cf8c48f7a4b84200cb51a5350475a8779ec40811c8dee46afcb71a7740f19996",
+        "source": "a6f163f95260e1e20812697f082907fe888a2b617e54cada2fbb48c4e14944c6"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "real-ng136-01",
+      "corpus": "real-cpg-docling",
+      "source_digests": {
+        "case": "43d3a9b53e74839b21b027abbce7155af6034e067c68cf3e4b279fcbf6a50489",
+        "golden": "443057f5c0d560ab1d2cc49aa492735b687c95c109c5d673547cb0a31dd675d1",
+        "source": "34d94e32d6b4352427c7bd7db2fc0b13a5d25d430443229419f8fe348dd92907"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "real-ng136-02",
+      "corpus": "real-cpg-docling",
+      "source_digests": {
+        "case": "dd54d1391d36e4e3843f2f3ca6aa8a9131fe5ebd8ba68fb3afbe1c4c642e2a1d",
+        "golden": "b2318f0af42a5f51f0278dca37ccfbe5d6576df78077ae1ad0a34f707c327d8b",
+        "source": "a43745027f6000220542ac791ab5055a2d563958ab9fb96f5dd733dffdbf7a91"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "real-ng136-03",
+      "corpus": "real-cpg-docling",
+      "source_digests": {
+        "case": "9985a3e7a3c39f6d75381528a9ee49653c2e4c5b35d708488d51b80495d5f5b5",
+        "golden": "857913071a83472cda01d47040736fc3c5ac3eb317c17afdc1b5f29f075a67e2",
+        "source": "9f6533ac2f611baa223796cb61559bb4787227dfaea1458bcc753c0a4a17b46b"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "real-vadod-lbp-01",
+      "corpus": "real-cpg-docling",
+      "source_digests": {
+        "case": "2aa62ef5300cfb41a1364709b18819fd0c6869c253d3f1343b0c3b690b6d8723",
+        "golden": "ee52b6e193c070d41c220bf99ddc26d53f7e81821478b794bea45b0e5e12d46e",
+        "source": "422eb784d8b9835513fa6c1e7aaee86bd5d07b22e662748f769727b074b93805"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "real-vadod-lbp-02",
+      "corpus": "real-cpg-docling",
+      "source_digests": {
+        "case": "37bcf7e2b81f47558c8fd419f2010c65b479193d8b7def2d2393fce7d1455f10",
+        "golden": "e20c20c5040613a43da456da327ca857d14c72ff13db5efb8ae01ac73c2624c1",
+        "source": "7798102b054802815de743004f1cc328ef416a7b9776e917681865d40d5f1325"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "v09-control-nice01",
+      "corpus": "nice-ng203-ckd",
+      "source_digests": {
+        "case": "ff205a2c1fae47d715a130eab4ec62ca129c59d2a7dfe134732851b26635a70e",
+        "golden": "58939902f9e30e88f214c1369c37aa797c963f2b3943c4be7152a99f7766f12a",
+        "source": "1a9aee459a4e29f475391257e923c237a57e1463ad19037d2bf8367ff588ef10"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "v09-control-nice02",
+      "corpus": "nice-ng203-ckd",
+      "source_digests": {
+        "case": "8b0e0e7d9ec68211ffd4e1e0e7b2cd509480ccaa659da743c4c772a014e9385c",
+        "golden": "44b28860f65bf037fd70d48b19383f55564eefcd9153a73b25df174917407371",
+        "source": "ca645c50719e4436984e22fcde8d0ba22d0e66151c350b66514106ff28186eb4"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "v09-control-va01",
+      "corpus": "va-dod-diabetes-2023",
+      "source_digests": {
+        "case": "fde4751e79a3eea05f41da80e1c60e49ccfcd2101cc513cf23efd5a73a5d1130",
+        "golden": "944530419c953d268260845d012631c8b2f82c52a35c0434c38f6385981b89ed",
+        "source": "c198cb953ff937c243b6678b777c464be32d4dadd5d1e34091062da66c994a14"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "v09-control-va02",
+      "corpus": "va-dod-diabetes-2023",
+      "source_digests": {
+        "case": "21a738e4f4680d47a19943c8664643c123938d110954fd87d9438daef61c6ab0",
+        "golden": "a0e1ef29534636cb40c0e41ffa64b6567742b82ae7e46f3ee2209f3f111a5301",
+        "source": "dcc53e345047dae3175511f8115dd2726e11c73e6f0d0c281a2c21553757d1fc"
+      },
+      "split": "tuning"
+    },
+    {
+      "case_id": "v09-control-va03",
+      "corpus": "va-dod-diabetes-2023",
+      "source_digests": {
+        "case": "1e315dc8d04d802c298412ddd1833ad1323e479d9e0931cd37243ba4177549bc",
+        "golden": "35610630848ae3467e230df9d46b58ab7bd200517d6501ef5c6b42e8f96f0c36",
+        "source": "2b291e837236c82086147ea78fd6ecafc63387c8bdd71941eaae0c5c9ccc34a0"
+      },
+      "split": "tuning"
+    }
+  ],
+  "excluded_cases": [
+    {
+      "case_id": "v09-control-nice03",
+      "corpus": "nice-ng203-ckd",
+      "source_digests": {
+        "case": "d68ea2a5f7df2521ca1dde4643cd1c3363d49b61d1b0a839b2471177ca9cd38c",
+        "golden": "6ec985db8511766933031968d0683d004d0a76d645aca29aa94ff81935e30869",
+        "source": "7890dca0afb3fe473e48c98c061765f34017e95d108d48278d56a348438a6aa1"
+      },
+      "split": "validity-only"
+    }
+  ],
+  "historical_dataset": {
+    "digest": "566ebdaeb17e090c60f084d7d8864c9660adcdc4b27d03dcd291d09421ffd584",
+    "version": "0.10.0"
+  },
+  "case_schema": "1.1.0",
+  "evaluator_version": "1.1.0",
+  "conventions": {
+    "type_grading": "1.0.0",
+    "clinical_context": "1.0.0"
+  },
+  "scored_sections": 13,
+  "scored_recommendations": 38,
+  "excluded_sections": 1,
+  "excluded_recommendations": 4,
+  "source_exposure": "All scored cases were previously exposed during prompt tuning; no unseen validation.",
+  "human_reference_approval": true,
+  "clinical_signoff": false,
+  "review_digest": "faa592e23a66b5bf07189bc6f6e7923881f712b34f4183dce19a007f91106f2d"
+}

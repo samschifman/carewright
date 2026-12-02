@@ -311,3 +311,12 @@ Persistence retains finite numeric `token_precision`, `token_recall`, and
 `token_f1` ratios. The shared redactor continues to remove credential strings
 and other token fields. Historical exports that already redacted these pair
 scores stay unchanged; reconstructed values must be labeled as recomputed.
+
+
+## Reviewed real-CPG corpus
+
+The [real-CPG corpus guide](CORPUS.md) packages dataset 0.10.0: 13 scored
+sections / 38 references, with a separate validity-only exclusion. It includes
+verified private-artifact retrieval, original source/golden hashes, annotation
+conventions, exposure history and zero-inference upstream/V23 replay. Real
+source text, goldens and captured outputs remain outside Git.

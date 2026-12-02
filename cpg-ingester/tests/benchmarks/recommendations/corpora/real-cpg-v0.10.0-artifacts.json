@@ -1,0 +1,190 @@
+{
+  "schema_version": "1.0.0",
+  "dataset_manifest": "real-cpg-v0.10.0.json",
+  "artifact_uri": "runs:/cf98eeb496dd4a2d89cb4a339dc92899/prompt-eval/compact-results/private-checkpoint.envelope.json",
+  "archive_sha256": "9bbfd03937b1e519cb0a63d1a1af62d872f93e8655fadbfb702ec528ca406ebb",
+  "archive_members": 3366,
+  "files": [
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/nice-ng238-s01.json",
+      "destination": "cases/nice-ng238-s01.json",
+      "sha256": "eb71b03aa7c1a36a435bcad34acfce3a9d7a7dff4472d3b50faee42d86765d6d"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/nice-ng238-s02.json",
+      "destination": "cases/nice-ng238-s02.json",
+      "sha256": "2c6c19ab9cea3347ef401d5b3c98f521240f79b719d705bfbeb581c59b045da9"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/nice-ng238-s03.json",
+      "destination": "cases/nice-ng238-s03.json",
+      "sha256": "4dceafb4cb636e1bfb480a139257a3102fe63e6520e18a3055dbe6c4e1563b93"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/real-ng136-01.json",
+      "destination": "cases/real-ng136-01.json",
+      "sha256": "7a868ff4dd2289cbebf1c1b6987a7cc74bca8948bf83cef9e9b1a59bbd5d29b4"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/real-ng136-02.json",
+      "destination": "cases/real-ng136-02.json",
+      "sha256": "9050b445256fdab7071015f2fcb5f55eaf2ced61d50f631bf99c155040777e55"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/real-ng136-03.json",
+      "destination": "cases/real-ng136-03.json",
+      "sha256": "3fa0f5651774dedea2264538b6d64862a91cfe4f855af92bf570164954fdbde3"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/real-vadod-lbp-01.json",
+      "destination": "cases/real-vadod-lbp-01.json",
+      "sha256": "24d223299b85b88222563202b5195d5ebbedfaaaddb4c4cfca48b75bf1719176"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/real-vadod-lbp-02.json",
+      "destination": "cases/real-vadod-lbp-02.json",
+      "sha256": "6323e38e66ddcd7b9600de02a3dd4ece8a859a97b034f655306c3b6f98cc1f20"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/v09-control-nice01.json",
+      "destination": "cases/v09-control-nice01.json",
+      "sha256": "e7ca1610546b0ac5adbf8e6f90a9bb457ce6aab9be922614a5036f126dd793a3"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/v09-control-nice02.json",
+      "destination": "cases/v09-control-nice02.json",
+      "sha256": "eaccd760f21a1bf86821cdb8c39069b261856e7df51603c1998bdc50c41a996f"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/v09-control-nice03.json",
+      "destination": "cases/v09-control-nice03.json",
+      "sha256": "027de894cfe690dc969419b211df5f86e13f6abeac6f0481dcfd07b37c45be04"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/v09-control-va01.json",
+      "destination": "cases/v09-control-va01.json",
+      "sha256": "f4c8a538787ed338e2443f3dcbb97df4223a4efe1769b5c30a672c14fe7e29f1"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/v09-control-va02.json",
+      "destination": "cases/v09-control-va02.json",
+      "sha256": "62a3213d1fb24352de79fe7713f9c523893a837a3bdd42563f2ea35e006ba958"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approved-cases/v09-control-va03.json",
+      "destination": "cases/v09-control-va03.json",
+      "sha256": "a136d8f44613e372daca319cd5af83bb424e030204b757762098a7f46e420124"
+    },
+    {
+      "source": "working/rec-eval/context-v010/baseline-v20-comparison/baseline-outputs-private.json",
+      "destination": "historical/upstream-outputs.json",
+      "sha256": "ccbf49d0779056fce44aae90a4f0ba9ccab5969df47c7fc96f096beef503cfae"
+    },
+    {
+      "source": "working/rec-eval/context-v010/baseline-v20-comparison/baseline-summary-safe.json",
+      "destination": "historical/upstream-summary.json",
+      "sha256": "bd9ce1edd2aa1d8a28ecf8c1dbcf6e82709fcf2df0e48d3e861c4e151435ad76"
+    },
+    {
+      "source": "working/rec-eval/context-v010/baseline-v20-comparison/baseline-prompt.py",
+      "destination": "historical/upstream-prompt.py",
+      "sha256": "ff62629146847636b7570cb83ceb32384f28caf23c49b6e5ace4bb309379a109"
+    },
+    {
+      "source": "working/rec-eval/context-v010/v23-abbreviation/v23-outputs-private.json",
+      "destination": "historical/v23-outputs.json",
+      "sha256": "6068ed24c70563e4412c99d6146a2645be69a844f27e9d2c825c735586b7d2b9"
+    },
+    {
+      "source": "working/rec-eval/context-v010/v23-abbreviation/v23-summary-safe.json",
+      "destination": "historical/v23-summary.json",
+      "sha256": "47d5b956a744fdc5f859986fef334196234de298732ffd88d38850ec9977142b"
+    },
+    {
+      "source": "working/rec-eval/context-v010/v23-abbreviation/v23-prompt.py",
+      "destination": "historical/v23-prompt.py",
+      "sha256": "f2f97bc989eb63865ae9bc42af400ed6df527b049902480d20498c9fa1b58de1"
+    },
+    {
+      "source": "working/rec-eval/context-v010/source-review-private.json",
+      "destination": "review/source-review.json",
+      "sha256": "191cdf7f4333ac85640ac66fd62c33e6a5107f3e3491a2fe916244c8443c24bf"
+    },
+    {
+      "source": "working/rec-eval/context-v010/review-packet.json",
+      "destination": "review/review-packet.json",
+      "sha256": "4fd351b012f139209d21fe70cb6129fa9c6f2d236dbf06dfb33b1be98b8bcb6f"
+    },
+    {
+      "source": "working/rec-eval/context-v010/approval.json",
+      "destination": "review/approval.json",
+      "sha256": "e6acaa0e03f1a3068f2f840db64e68055a8260dc5a447dc61a58ee6a9168cba5"
+    },
+    {
+      "source": "working/rec-eval/context-v010/analysis-plan.json",
+      "destination": "review/analysis-plan.json",
+      "sha256": "c5947721f254aa0b9a07b82e16d9190d14454d1414de2b44bbfb32ce769057ad"
+    },
+    {
+      "source": "working/rec-eval/context-v010/baseline-v20-comparison/exports/baseline/stages/recommendation-extractor/summary.json",
+      "destination": "historical/upstream-stage.json",
+      "sha256": "df0bca478fce98a84fd6cda65fcc57fafe2006a277b2087aa430865f2863e7af"
+    },
+    {
+      "source": "working/rec-eval/context-v010/baseline-v20-comparison/exports/baseline/stages/recommendation-extractor/repetition-1/summary.json",
+      "destination": "historical/upstream-repetition-1.json",
+      "sha256": "bd1889289d1857242978f19a66a45a0855af4f6d0ec9eba313870dfc98c06d6f"
+    },
+    {
+      "source": "working/rec-eval/context-v010/baseline-v20-comparison/exports/baseline/stages/recommendation-extractor/repetition-2/summary.json",
+      "destination": "historical/upstream-repetition-2.json",
+      "sha256": "9bd752722869c89d3ef7f15d65ef3202eb0eb99d427d393524b0a38241ce7744"
+    },
+    {
+      "source": "working/rec-eval/context-v010/baseline-v20-comparison/exports/baseline/stages/recommendation-extractor/repetition-3/summary.json",
+      "destination": "historical/upstream-repetition-3.json",
+      "sha256": "8394f3f00259793921889c96a5654c215b0592f1b5a89bbe3b76b7dbd83d6b35"
+    },
+    {
+      "source": "working/rec-eval/context-v010/v23-abbreviation/exports/v23/stages/recommendation-extractor/summary.json",
+      "destination": "historical/v23-stage.json",
+      "sha256": "b0e769becaacd17ce3edf12539772b148a9cf2a95de74b3e9528f3dcb58b4276"
+    },
+    {
+      "source": "working/rec-eval/context-v010/v23-abbreviation/exports/v23/stages/recommendation-extractor/repetition-1/summary.json",
+      "destination": "historical/v23-repetition-1.json",
+      "sha256": "cd0bea0ae2932795d71ca718b5e36f5e0d49009e6f7189be31d2784df97a2b5e"
+    },
+    {
+      "source": "working/rec-eval/context-v010/v23-abbreviation/exports/v23/stages/recommendation-extractor/repetition-2/summary.json",
+      "destination": "historical/v23-repetition-2.json",
+      "sha256": "161732f93f37cee57e8ddbf2805d1da4a66d0079118427e171b496e6f42ae8fc"
+    },
+    {
+      "source": "working/rec-eval/context-v010/v23-abbreviation/exports/v23/stages/recommendation-extractor/repetition-3/summary.json",
+      "destination": "historical/v23-repetition-3.json",
+      "sha256": "79e0ccc955d924f4157eb37c97ab8de0c7917741dadc9483acdb878a9cfa7b99"
+    }
+  ],
+  "historical_evaluator": {
+    "digest": "4cd1cd5304f32f8cb2d59c7207229af72085eaa8f8ee6bc0dc037cb3709663bd",
+    "version": "1.1.0"
+  },
+  "historical_runtime": {
+    "digest": "3f962ecdd38b57647d052f707b5da334e61eaba94e55aaa6efdbf2630cb122d5",
+    "version": "production-81f2feb"
+  },
+  "historical_source_revision": "8c91df0cb1c318865ca449737de2278fd8955ad7",
+  "prompts": {
+    "upstream": {
+      "digest": "e091e2aa777254a00b77b4d17818c940fee14f1a4d6bc19fb3ab3fdd8da545ba",
+      "version": "upstream-main-6de0bbd"
+    },
+    "v23": {
+      "digest": "88e87d41d8f9d6b727bfd6fac458573f76252a9da6b828787db6d790ffeb0faa",
+      "version": "compact-abbreviation-v23"
+    }
+  },
+  "mlflow_workspace": "ksulayma-cpg-to-acp",
+  "tracking_uri": "https://mlflow-redhat-ods-applications.apps.rosa.agentic-mcp.jolf.p3.openshiftapps.com/mlflow"
+}

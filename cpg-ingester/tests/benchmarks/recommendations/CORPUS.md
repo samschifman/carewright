@@ -21,7 +21,8 @@ engineering evaluation references; no clinical signoff is claimed.
 - [Artifact index](corpora/real-cpg-v0.10.0-artifacts.json): exact private bundle,
   archive hash, selected member hashes, original evaluator/runtime and prompt pins.
 - [Source provenance](corpora/real-cpg-v0.10.0-provenance.json): publisher URLs,
-  historical PDF hashes and each case's original transformation identity.
+  historical PDF hashes and each case's original transformation identity. The five
+  source entries are also pinned in the existing [runtime download inventory](../parsing/real-cpgs.manifest.yaml).
 - [Annotation conventions](CONVENTIONS.md) and
   [clinical-context supplement](CONTEXT-CONVENTIONS-1.0.0.md): what the reviewed
   labels mean and which diagnostics require source adjudication.

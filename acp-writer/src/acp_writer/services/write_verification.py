@@ -113,12 +113,16 @@ def check_destination(
     base_url: str,
     headers: dict[str, str] | None = None,
     get: Callable[..., Any] | None = None,
-) -> None:
+) -> dict:
     """Refuse a write whose record and bundle do not name the same destination.
 
     Literal mode (no Patient entry) additionally reads the patient from the
     target. Any network failure raises :class:`DestinationUnreachable` so the
     caller can record a failed delivery instead of answering with an HTTP error.
+
+    Returns ``{"identity_check": "checked"|"skipped"}`` in literal mode so the
+    writer can record an auditable skip when the signed record carries no
+    identifier hashes; ``{}`` otherwise.
     """
     destination = record.get("destination") if isinstance(record, dict) else None
     if not isinstance(destination, dict):
@@ -164,7 +168,7 @@ def check_destination(
                 raise _mismatch()
 
     if not literal:
-        return
+        return {}
 
     if get is None:
         get = requests.get
@@ -184,8 +188,11 @@ def check_destination(
         raise DestinationUnreachable() from None
     expected_hashes = set(destination.get("patientIdentifierHashes") or [])
     returned_hashes = set(patient_identifier_hashes(patient))
-    if expected_hashes and returned_hashes and not (expected_hashes & returned_hashes):
+    if expected_hashes and (not returned_hashes or not (expected_hashes & returned_hashes)):
         raise HTTPException(409, detail={"error": "destination-patient-mismatch"})
+    if not expected_hashes:
+        return {"identity_check": "skipped"}
+    return {"identity_check": "checked"}
 
 
 def _reference_list(resource: dict, path: str) -> list[str]:

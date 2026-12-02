@@ -3,8 +3,37 @@ import { render, screen, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReviewPanel } from "../ReviewPanel";
 import { advisoryFinding, blockingFinding, carePlanView } from "@app/mocks/fixtures";
+import type { CarePlanView } from "@app/api/models";
 
 describe("ReviewPanel", () => {
+  it("highlights a goal whose citation finding uses the card's synthetic id", () => {
+    const carePlan: CarePlanView = {
+      goals: [{ id: "g0", description: "Goal without a brief id", sourceCpgId: "CPG-A" }],
+      activities: [],
+      conflicts: [],
+    };
+    render(
+      <ReviewPanel
+        reviewIteration={0}
+        artifactRevision={"a".repeat(64)}
+        carePlan={carePlan}
+        findings={[{
+          id: "f".padEnd(16, "0"),
+          severity: "advisory",
+          source: "guideline",
+          code: "unverified-citation",
+          message: "This goal's citation could not be verified.",
+          subject: { kind: "goal", id: "g0" },
+        }]}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /provenance/i })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
   it("submits an approve decision", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(<ReviewPanel reviewIteration={0} artifactRevision={"a".repeat(64)} carePlan={carePlanView} onSubmit={onSubmit} />);

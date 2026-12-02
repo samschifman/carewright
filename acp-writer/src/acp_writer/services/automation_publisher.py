@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from copy import deepcopy
@@ -32,9 +33,16 @@ FHIR_SERVER_URL = os.environ.get("FHIR_SERVER_URL", "http://localhost:8103/fhir/
 AUTOMATION_SERVICE_URL = os.environ.get("AUTOMATION_SERVICE_URL", "")
 AUTOMATION_SERVICE_TOKEN = os.environ.get("AUTOMATION_SERVICE_TOKEN", "")
 TERMINAL_PUBLICATION_STATES = frozenset({
-    "published", "withdrawn", "unconfigured", "not-applicable",
+    "published", "withdrawn", "unconfigured", "not-applicable", "refused",
 })
 _store = JobStore()
+
+_MAX_PROVENANCE_PAGES = 20
+_INSTANT_KEYS = frozenset({"recorded", "occurredDateTime", "start", "end"})
+
+
+class _RecoveryLookupUntrusted(Exception):
+    """A recovery lookup could not be trusted (transport or foreign next link)."""
 
 
 def _now() -> str:
@@ -78,6 +86,162 @@ def _entry_index(bundle: dict) -> dict[str, dict]:
         for entry in bundle.get("entry", [])
         if entry.get("fullUrl") and entry.get("resource")
     }
+
+
+def _under_base(reference: str, base_url: str) -> bool:
+    base = (base_url or "").rstrip("/")
+    return bool(base) and (reference == base or reference.startswith(base + "/"))
+
+
+def _is_own_page_link(url: str, base_url: str) -> bool:
+    """Whether a searchset ``next`` link points back at our FHIR base.
+
+    HAPI writes paging links as ``[base]?_getpages=...`` (no slash after the
+    base); other servers use ``[base]/Provenance?...``. Both are ours. Anything
+    on another host or path is not, and must never receive our auth headers.
+    """
+    base = (base_url or "").rstrip("/")
+    return _under_base(url, base) or (bool(base) and url.startswith(base + "?"))
+
+
+# The Provenance matching helpers below are pure (no I/O) and run inside a
+# candidates x Provenances loop. They are covered by the span on
+# AutomationPublisher._complete_recovered_ids rather than traced one by one,
+# which would emit a span per comparison.
+
+
+def _parse_instant(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.replace(microsecond=(parsed.microsecond // 1000) * 1000)
+
+
+def _same_instant(left: Any, right: Any) -> bool:
+    """Compare two ISO instants truncated to whole milliseconds, then as strings."""
+    parsed_left = _parse_instant(left)
+    parsed_right = _parse_instant(right)
+    if parsed_left is None or parsed_right is None:
+        return left == right
+    return parsed_left == parsed_right
+
+
+def _normalise_provenance(resource: dict) -> dict:
+    """Drop the fields the server rewrites or adds before content matching."""
+    return {
+        key: value
+        for key, value in (resource or {}).items()
+        if key not in {"id", "meta", "text"}
+    }
+
+
+def _normalise_server_reference(value: Any, base_url: str) -> str | None:
+    """Strip the FHIR base prefix and any history suffix; None if foreign."""
+    if not isinstance(value, str) or not value:
+        return value if isinstance(value, str) else None
+    reference = value
+    if "://" in reference:
+        if not _under_base(reference, base_url):
+            return None
+        reference = reference[len(base_url.rstrip("/")):].lstrip("/")
+    return re.sub(r"/_history/[^/]+$", "", reference)
+
+
+def _match_reference(
+    bundle_reference: str,
+    server_reference: str,
+    mapped: dict[str, str],
+    tentative: dict[str, str],
+    base_url: str,
+) -> bool:
+    server_value = _normalise_server_reference(server_reference, base_url)
+    if bundle_reference.startswith("urn:"):
+        if bundle_reference in mapped:
+            return server_value == _normalise_server_reference(mapped[bundle_reference], base_url)
+        if bundle_reference in tentative:
+            return tentative[bundle_reference] == server_value
+        if server_value is None:
+            return False
+        known = {_normalise_server_reference(value, base_url) for value in mapped.values()}
+        if server_value in known or server_value in tentative.values():
+            return False
+        tentative[bundle_reference] = server_value
+        return True
+    return _normalise_server_reference(bundle_reference, base_url) == server_value
+
+
+def _walk_match(
+    bundle_value: Any,
+    server_value: Any,
+    key: str,
+    mapped: dict[str, str],
+    tentative: dict[str, str],
+    base_url: str,
+) -> bool:
+    if isinstance(bundle_value, dict) and isinstance(server_value, dict):
+        if set(bundle_value) != set(server_value):
+            return False
+        return all(
+            _walk_match(bundle_value[child], server_value[child], child, mapped, tentative, base_url)
+            for child in bundle_value
+        )
+    if isinstance(bundle_value, list) and isinstance(server_value, list):
+        if len(bundle_value) != len(server_value):
+            return False
+        return all(
+            _walk_match(bundle_item, server_item, key, mapped, tentative, base_url)
+            for bundle_item, server_item in zip(bundle_value, server_value)
+        )
+    if isinstance(bundle_value, str) and isinstance(server_value, str):
+        if key == "reference":
+            return _match_reference(bundle_value, server_value, mapped, tentative, base_url)
+        if key in _INSTANT_KEYS:
+            return _same_instant(bundle_value, server_value)
+        return bundle_value == server_value
+    return bundle_value == server_value
+
+
+def _bind_provenance(
+    bundle_resource: dict,
+    server_resource: dict,
+    mapped: dict[str, str],
+    base_url: str,
+) -> dict[str, str] | None:
+    """Return the wildcard urn bindings if the server copy is content-identical."""
+    tentative: dict[str, str] = {}
+    matched = _walk_match(
+        _normalise_provenance(bundle_resource),
+        _normalise_provenance(server_resource),
+        "",
+        mapped,
+        tentative,
+        base_url,
+    )
+    return tentative if matched else None
+
+
+def _filled(value: Any, references: dict[str, str]) -> Any:
+    if isinstance(value, dict):
+        return {key: _filled(item, references) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_filled(item, references) for item in value]
+    if isinstance(value, str) and value.startswith("urn:"):
+        return references.get(value, value)
+    return value
+
+
+def _next_page_url(body: dict) -> str | None:
+    for link in body.get("link") or []:
+        if isinstance(link, dict) and link.get("relation") == "next":
+            url = link.get("url")
+            if isinstance(url, str) and url:
+                return url
+    return None
 
 
 @trace_safe(name="automation.publication.resource_ids")
@@ -368,15 +532,9 @@ class AutomationPublisher:
             updated["verification"] = verification
         return self._mark_post_write_state(updated)
 
-    @trace_safe(name="automation.publication.record_recovered_write")
-    def record_recovered_write(
-        self,
-        job: dict,
-        careplan_resource: dict,
-        *,
-        verification: dict | None = None,
-    ) -> dict:
-        """Rebuild transaction references from an existing CarePlan search hit."""
+    @trace_safe(name="automation.publication.recovered_references")
+    def _recovered_references(self, job: dict, careplan_resource: dict) -> dict[str, str]:
+        """Map the bundle's urns to server ids reachable from the recovered CarePlan."""
         bundle = job["bundle"]
         original_cp_entry = next(
             entry for entry in bundle.get("entry", [])
@@ -418,6 +576,261 @@ class AutomationPublisher:
                 ), None)
                 if old_ref and new_ref:
                     references[old_ref] = new_ref
+        return references
+
+    @trace_safe(name="automation.publication.provenance_candidates")
+    def _provenance_candidates(
+        self, references: dict[str, str], fhir_client: Any,
+    ) -> dict[str, dict]:
+        """Collect server Provenances that target any already-mapped reference."""
+        from acp_writer.nodes.fhir_server_writer import AuthUnavailable, _get_auth_headers
+
+        try:
+            headers = _get_auth_headers()
+        except AuthUnavailable as exc:
+            raise _RecoveryLookupUntrusted("auth-unavailable") from exc
+        base = self.fhir_url.rstrip("/")
+        candidates: dict[str, dict] = {}
+        seen: set[str] = set()
+        for reference in set(references.values()):
+            target = _normalise_server_reference(reference, base)
+            if not target or target in seen:
+                continue
+            if target.split("/", 1)[0] == "Patient":
+                continue
+            seen.add(target)
+            self._collect_provenances(target, base, headers, fhir_client, candidates)
+        return candidates
+
+    @trace_safe(name="automation.publication.collect_provenances")
+    def _collect_provenances(
+        self,
+        target: str,
+        base: str,
+        headers: dict[str, str],
+        fhir_client: Any,
+        candidates: dict[str, dict],
+    ) -> None:
+        """Page through Provenance search results, failing closed on any doubt."""
+        url = f"{base}/Provenance"
+        params: dict[str, Any] | None = {"target": target, "_count": 100}
+        for _page in range(_MAX_PROVENANCE_PAGES):
+            try:
+                response = fhir_client.get(url, params=params, headers=headers, timeout=5)
+            except requests.RequestException as exc:
+                raise _RecoveryLookupUntrusted(type(exc).__name__) from exc
+            status = getattr(response, "status_code", 200)
+            if status is not None and status >= 400:
+                raise _RecoveryLookupUntrusted("non-2xx")
+            try:
+                response.raise_for_status()
+                body = response.json()
+            except (requests.RequestException, ValueError, AttributeError) as exc:
+                raise _RecoveryLookupUntrusted(type(exc).__name__) from exc
+            if not isinstance(body, dict):
+                raise _RecoveryLookupUntrusted("unparseable")
+            for entry in body.get("entry") or []:
+                resource = (entry or {}).get("resource") or {}
+                if resource.get("resourceType") == "Provenance" and resource.get("id"):
+                    candidates[resource["id"]] = resource
+            next_url = _next_page_url(body)
+            if not next_url:
+                return
+            if not _is_own_page_link(next_url, base):
+                raise _RecoveryLookupUntrusted("foreign-next-link")
+            url = next_url
+            params = None
+        raise _RecoveryLookupUntrusted("page-cap")
+
+    @trace_safe(name="automation.publication.complete_recovered_ids")
+    def _complete_recovered_ids(
+        self,
+        job: dict,
+        careplan_resource: dict,
+        fhir_client: Any,
+        references: dict[str, str],
+    ) -> tuple[dict[str, str], list[dict]]:
+        """Complete a recovered id map from the destination; report what stays unmapped.
+
+        Goal and activity links are mapped positionally from the recovered
+        CarePlan. Each bundle Provenance is then content-matched against the
+        server Provenances: known urns must agree and unknown urns are bound from
+        the same position. A unique fit is accepted; identical Provenances are
+        paired in order only when both sides have the same count. Anything still
+        unmapped is returned so verification reports ``recovery-incomplete``.
+        """
+        bundle = job["bundle"]
+        entries = bundle.get("entry", [])
+        original_cp_entry = next(
+            (entry for entry in entries
+             if (entry.get("resource") or {}).get("resourceType") == "CarePlan"),
+            None,
+        )
+        if original_cp_entry is None:
+            return references, []
+        original_cp = original_cp_entry.get("resource") or {}
+
+        old_goals = original_cp.get("goal") or []
+        new_goals = careplan_resource.get("goal") or []
+        if len(old_goals) == len(new_goals):
+            for old, current in zip(old_goals, new_goals):
+                old_ref = (old or {}).get("reference")
+                new_ref = (current or {}).get("reference")
+                if isinstance(old_ref, str) and isinstance(new_ref, str):
+                    references.setdefault(old_ref, new_ref)
+
+        old_activities = original_cp.get("activity") or []
+        new_activities = careplan_resource.get("activity") or []
+        if len(old_activities) == len(new_activities):
+            for old, current in zip(old_activities, new_activities):
+                old_ref = ((old or {}).get("reference") or {}).get("reference")
+                new_ref = ((current or {}).get("reference") or {}).get("reference")
+                if isinstance(old_ref, str) and isinstance(new_ref, str):
+                    references.setdefault(old_ref, new_ref)
+
+        candidates = self._provenance_candidates(references, fhir_client)
+        # An entry without a fullUrl can never be recorded as matched, so it must
+        # not enter the loop below (it would report progress forever). Such an
+        # entry is left for verification to report as id-map-incomplete.
+        bundle_provenances = [
+            (entry["fullUrl"], entry.get("resource") or {})
+            for entry in entries
+            if entry.get("fullUrl")
+            and (entry.get("resource") or {}).get("resourceType") == "Provenance"
+        ]
+        assigned: set[str] = set()
+        matched: set[str] = set()
+        while True:
+            if self._assign_unique(bundle_provenances, candidates, references, assigned, matched):
+                continue
+            if self._assign_identical_groups(
+                bundle_provenances, candidates, references, assigned, matched,
+            ):
+                continue
+            break
+
+        missing = [
+            {
+                "from": "bundle",
+                "path": "entry",
+                "reference": entry.get("fullUrl") or "",
+                "resourceType": (entry.get("resource") or {}).get("resourceType") or "",
+                "reason": "recovery-incomplete",
+            }
+            for entry in entries
+            if entry.get("fullUrl") and entry.get("fullUrl") not in references
+        ]
+        return references, missing
+
+    def _candidate_fits(
+        self,
+        resource: dict,
+        candidates: dict[str, dict],
+        references: dict[str, str],
+        assigned: set[str],
+    ) -> list[tuple[str, dict[str, str]]]:
+        fits: list[tuple[str, dict[str, str]]] = []
+        for candidate_id, candidate in candidates.items():
+            if candidate_id in assigned:
+                continue
+            bindings = _bind_provenance(resource, candidate, references, self.fhir_url)
+            if bindings is not None:
+                fits.append((candidate_id, bindings))
+        return fits
+
+    def _commit_binding(
+        self,
+        full_url: str,
+        candidate_id: str,
+        bindings: dict[str, str],
+        references: dict[str, str],
+        assigned: set[str],
+        matched: set[str],
+    ) -> None:
+        if not full_url:
+            return
+        references.setdefault(full_url, f"Provenance/{candidate_id}")
+        for urn, value in bindings.items():
+            references.setdefault(urn, value)
+        assigned.add(candidate_id)
+        matched.add(full_url)
+
+    def _assign_unique(
+        self,
+        bundle_provenances: list[tuple[str, dict]],
+        candidates: dict[str, dict],
+        references: dict[str, str],
+        assigned: set[str],
+        matched: set[str],
+    ) -> bool:
+        progress = False
+        for full_url, resource in bundle_provenances:
+            if full_url in matched:
+                continue
+            fits = self._candidate_fits(resource, candidates, references, assigned)
+            if len(fits) != 1:
+                continue
+            candidate_id, bindings = fits[0]
+            self._commit_binding(
+                full_url, candidate_id, bindings, references, assigned, matched,
+            )
+            progress = True
+        return progress
+
+    def _assign_identical_groups(
+        self,
+        bundle_provenances: list[tuple[str, dict]],
+        candidates: dict[str, dict],
+        references: dict[str, str],
+        assigned: set[str],
+        matched: set[str],
+    ) -> bool:
+        progress = False
+        by_url = dict(bundle_provenances)
+        for full_url, resource in bundle_provenances:
+            if full_url in matched:
+                continue
+            fits = self._candidate_fits(resource, candidates, references, assigned)
+            if len(fits) <= 1:
+                continue
+            group_key = _normalise_provenance(_filled(resource, references))
+            group = [
+                other_url for other_url, other in bundle_provenances
+                if other_url not in matched
+                and _normalise_provenance(_filled(other, references)) == group_key
+            ]
+            fit_ids = sorted(candidate_id for candidate_id, _ in fits)
+            if len(fit_ids) != len(group):
+                continue
+            shapes = [_normalise_provenance(candidates[cid]) for cid in fit_ids]
+            if any(shape != shapes[0] for shape in shapes):
+                continue
+            for group_url, candidate_id in zip(group, fit_ids):
+                bindings = _bind_provenance(
+                    by_url[group_url], candidates[candidate_id], references, self.fhir_url,
+                )
+                if bindings is None:
+                    continue
+                self._commit_binding(
+                    group_url, candidate_id, bindings, references, assigned, matched,
+                )
+                progress = True
+        return progress
+
+    @trace_safe(name="automation.publication.record_recovered_write")
+    def record_recovered_write(
+        self,
+        job: dict,
+        careplan_resource: dict,
+        *,
+        verification: dict | None = None,
+        references: dict[str, str] | None = None,
+        recovery_unresolved: list[dict] | None = None,
+    ) -> dict:
+        """Rebuild transaction references from an existing CarePlan search hit."""
+        bundle = job["bundle"]
+        if references is None:
+            references = self._recovered_references(job, careplan_resource)
         payload = _build_payload(job, references)
         missing = [
             entry.get("fullUrl") for entry in bundle.get("entry", [])
@@ -431,6 +844,11 @@ class AutomationPublisher:
             "attempts": job.get("attempts", 0) + 1,
             "updated_at": _now(),
         }
+        if recovery_unresolved is not None:
+            if recovery_unresolved:
+                updated["recovery_unresolved"] = recovery_unresolved
+            else:
+                updated.pop("recovery_unresolved", None)
         if verification is not None:
             updated["verification"] = verification
         return self._mark_post_write_state(updated)
@@ -456,7 +874,7 @@ class AutomationPublisher:
         """
         if job.get("state") != "approving":
             return None, True
-        from acp_writer.nodes.fhir_server_writer import _get_auth_headers
+        from acp_writer.nodes.fhir_server_writer import AuthUnavailable, _get_auth_headers
 
         identifier = f"{ACP_CS_BASE}/careplan-id|{job['careplan_id']}"
         try:
@@ -468,7 +886,7 @@ class AutomationPublisher:
             )
             response.raise_for_status()
             entries = response.json().get("entry", [])
-        except (requests.RequestException, ValueError) as exc:
+        except (requests.RequestException, ValueError, AuthUnavailable) as exc:
             logger.warning('Could not search for approval job exception_type=%s (details redacted)', type(exc).__name__)
             return None, False
         if not entries:
@@ -478,8 +896,14 @@ class AutomationPublisher:
             logger.warning("FHIR search returned a CarePlan without an id for job %s", job["job_id"])
             return None, False
         try:
-            return self.record_recovered_write(job, careplan), True
-        except (KeyError, StopIteration, ValueError) as exc:
+            references = self._recovered_references(job, careplan)
+            references, missing = self._complete_recovered_ids(
+                job, careplan, fhir_client, references,
+            )
+            return self.record_recovered_write(
+                job, careplan, references=references, recovery_unresolved=missing,
+            ), True
+        except (KeyError, StopIteration, ValueError, _RecoveryLookupUntrusted) as exc:
             logger.warning('Could not reconcile approval job exception_type=%s (details redacted)', type(exc).__name__)
             return None, False
 
@@ -553,12 +977,16 @@ class AutomationPublisher:
         return current
 
     @trace_safe(name="automation.publication.schedule_retries")
-    def schedule_retries(self, job: dict, client: Any = requests) -> None:
+    def schedule_retries(
+        self, job: dict, client: Any = requests, fhir_client: Any = requests,
+    ) -> None:
         """Schedule up to three delayed attempts after the inline publication."""
         if self.store.get_withdrawal(job["careplan_id"]) is not None:
             self._mark_withdrawn(job)
             return
-        if verification_status(job) != "verified":
+        # An unavailable readback may become verified on retry; a failed one is
+        # definitive and must not be retried.
+        if verification_status(job) not in {"verified", "unavailable"}:
             return
         if job.get("state") != "pending" or is_terminal_publication(job):
             return
@@ -567,14 +995,16 @@ class AutomationPublisher:
             return
         thread = threading.Thread(
             target=self._retry_worker,
-            args=(job["careplan_id"], job["job_id"], client),
+            args=(job["careplan_id"], job["job_id"], client, fhir_client),
             daemon=True,
             name=f"automation-publish-{job['job_id'][:8]}",
         )
         thread.start()
 
     @trace_safe(name="automation.publication.retry_worker", ids=('careplan_id', 'job_id'))
-    def _retry_worker(self, careplan_id: str, job_id: str, client: Any) -> None:
+    def _retry_worker(
+        self, careplan_id: str, job_id: str, client: Any, fhir_client: Any = requests,
+    ) -> None:
         for delay in (2, 8, 30):
             time.sleep(delay)
             job = self.store.get(careplan_id, job_id)
@@ -585,6 +1015,10 @@ class AutomationPublisher:
                 return
             if is_terminal_publication(job):
                 return
+            if job.get("server_ids") and verification_status(job) in {None, "unavailable"}:
+                job = self._verify_written(job, fhir_client)
+                if is_terminal_publication(job):
+                    return
             updated = self.publish(job, client)
             if is_terminal_publication(updated):
                 return
@@ -617,7 +1051,9 @@ class AutomationPublisher:
         return marker
 
     @trace_safe(name="automation.publication.retry", ids=('careplan_id',))
-    def retry(self, careplan_id: str, client: Any = requests) -> dict | None:
+    def retry(
+        self, careplan_id: str, client: Any = requests, fhir_client: Any = requests,
+    ) -> dict | None:
         jobs = self.store.list(careplan_id)
         if not jobs:
             return None
@@ -630,9 +1066,13 @@ class AutomationPublisher:
             terminal = [job for job in jobs if is_terminal_publication(job)]
             job = max(terminal or jobs, key=lambda item: item.get("updated_at", ""))
             return job
+        # Re-verify a plan whose readback was unavailable before publishing; a
+        # "failed" verification is definitive and is never retried.
+        if job.get("server_ids") and verification_status(job) in {None, "unavailable"}:
+            job = self._verify_written(job, fhir_client)
         result = self.publish(job, client)
         if result.get("state") == "pending":
-            self.schedule_retries(result, client)
+            self.schedule_retries(result, client, fhir_client)
         return result
 
     @trace_safe(name="automation.publication.reconcile")
@@ -712,6 +1152,11 @@ class AutomationPublisher:
                 'Not replaying approval job %s: destination refused code=%s',
                 job.get("job_id"), code,
             )
+            # A definitive refusal is terminal: never replay it on a later
+            # restart, even if the destination config later changes.
+            self.store.put({
+                **job, "state": "refused", "last_error": code, "updated_at": _now(),
+            })
             return False
         except AuthUnavailable:
             logger.warning(
@@ -725,6 +1170,20 @@ class AutomationPublisher:
         """Read the written plan back, store the result, and return the job."""
         from acp_writer.nodes.fhir_server_writer import AuthUnavailable, _get_auth_headers
         from acp_writer.services.write_verification import verify_written_references
+
+        # A recovered plan whose id map could not be completed from the
+        # destination is the accepted limit: report each unmapped entry as
+        # recovery-incomplete instead of asking verification to resolve urns.
+        recovery_unresolved = job.get("recovery_unresolved")
+        if recovery_unresolved:
+            verification = {
+                "status": "unavailable",
+                "checked": 0,
+                "unresolved": recovery_unresolved,
+            }
+            updated = {**job, "verification": verification, "updated_at": _now()}
+            self.store.put(updated)
+            return updated
 
         try:
             headers = _get_auth_headers()

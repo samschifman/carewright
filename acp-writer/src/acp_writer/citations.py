@@ -63,6 +63,15 @@ def applied_cpg_ids(selection_or_cpgs: Any) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
+def _item_id(kind: str, index: int, item: object) -> object:
+    """The id a review card uses: the item's own id, else ``g<idx>``/``a<idx>``."""
+    if isinstance(item, dict):
+        value = item.get("id")
+        if value:
+            return value
+    return f"g{index}" if kind == "goal" else f"a{index}"
+
+
 @trace_safe(name="citation_gaps")
 def citation_gaps(
     brief_data: dict,
@@ -76,10 +85,10 @@ def citation_gaps(
     for kind, key in (("goal", "goals"), ("activity", "activities")):
         for index, item in enumerate(brief_data.get(key) or []):
             if not isinstance(item, dict):
-                gaps.append({"kind": kind, "id": index, "reason": NO_CITATION})
+                gaps.append({"kind": kind, "id": _item_id(kind, index, item), "reason": NO_CITATION})
                 continue
             ids = cited_ids(item)
-            item_id = item.get("id") or index
+            item_id = _item_id(kind, index, item)
             if not ids:
                 gaps.append({"kind": kind, "id": item_id, "reason": NO_CITATION})
                 continue
@@ -118,6 +127,7 @@ def check_citations(
             item_id = item.get("id") if isinstance(item, dict) else None
             if item_id is not None:
                 positions.setdefault((kind, item_id), index)
+            positions.setdefault((kind, _item_id(kind, index, item)), index)
     messages: list[str] = []
     for gap in citation_gaps(brief_data, recommendations, applied):
         kind = gap["kind"]

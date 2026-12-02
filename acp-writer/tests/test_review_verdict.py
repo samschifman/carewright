@@ -28,6 +28,12 @@ def _obj(**kwargs):
     (_obj(verdict="approve"), "approved", None),
     (_obj(verdict="APPROVE", issues=[{"severity": "warning", "description": "w"}]), "approved", None),
     (_obj(verdict="REVISE", issues=[{"severity": "warning", "description": "w"}]), "revise", None),
+    ('```json\n{"verdict":"APPROVE","issues":[]}\n```', "approved", None),
+    ('```\n{"verdict":"REVISE","issues":[{"severity":"error","description":"d"}]}\n```', "revise", None),
+    ('```json\n{"verdict":"APPROVE","issues":[]}', "approved", None),
+    ('Here is my review:\n```json\n{"verdict":"APPROVE","issues":[]}\n```', "unverified", "unparseable"),
+    (_obj(verdict="REVISE", issues=[{"severity": "error", "description": "d", "resource": 5}]),
+     "unverified", "malformed-issues"),
 ])
 def test_parse_table(text, status, reason):
     outcome = parse_review(text)
@@ -44,6 +50,19 @@ def test_approve_with_error_issue_downgrades_to_revise():
 def test_revise_normalises_issues():
     outcome = parse_review(_obj(verdict="REVISE", issues=[{"severity": "error", "description": "bad", "fix": "do x"}]))
     assert outcome["issues"] == [{"severity": "error", "description": "bad", "fix": "do x"}]
+
+
+def test_reviewer_resource_is_kept_when_present():
+    outcome = parse_review(_obj(
+        verdict="REVISE",
+        issues=[{"severity": "error", "description": "d", "resource": "Observation/1"}]))
+    assert outcome["issues"][0]["resource"] == "Observation/1"
+
+
+def test_reviewer_issue_without_resource_has_no_resource_key():
+    outcome = parse_review(_obj(
+        verdict="REVISE", issues=[{"severity": "error", "description": "d"}]))
+    assert "resource" not in outcome["issues"][0]
 
 
 def _llm(*contents):

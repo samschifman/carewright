@@ -667,7 +667,10 @@ paths:
       description: >
         Retries only pending or failed publication jobs. Returns the unchanged
         status of an existing terminal or approving job without replaying the
-        FHIR transaction. The response contains status metadata only.
+        FHIR transaction. A job whose post-write readback was `unavailable` is
+        read back again first and is published only if that readback is
+        `verified`; a `failed` readback is definitive and is not re-read. The
+        response contains status metadata only.
       tags: [careplans]
       parameters:
         - name: careplanId
@@ -779,7 +782,11 @@ components:
       properties:
         state:
           type: string
-          enum: [approving, pending, published, failed, withdrawn, unconfigured, not-applicable]
+          enum: [approving, pending, published, failed, withdrawn, unconfigured, not-applicable, refused]
+          description: >
+            `refused` is terminal: the startup reconciler found that an
+            interrupted approval's signed destination no longer matches this
+            deployment, so the transaction is never replayed.
         publish_attempts:
           type: integer
           minimum: 0
@@ -810,12 +817,17 @@ components:
               from: { type: string }
               path: { type: string }
               reference: { type: string }
+              resourceType:
+                type: string
+                description: Present on `recovery-incomplete` entries.
               reason:
                 type: string
                 description: >
                   `not-found`, `missing-reference`, `unexpected-reference`,
-                  `urn-reference`, `foreign-reference`, `id-map-incomplete` or
-                  `too-many-references`.
+                  `urn-reference`, `foreign-reference`, `id-map-incomplete`,
+                  `too-many-references` or `recovery-incomplete` (startup
+                  recovery could not match this bundle entry to a resource on
+                  the destination; the plan is left unpublished).
 
     WriteResult:
       type: object
@@ -824,10 +836,21 @@ components:
         careplan_id: { type: string }
         status:
           type: string
-          description: Local record status; `active` only after delivery.
+          description: >
+            Local record status; `active` only after delivery. A plan rebuilt
+            at startup from an approval the reconciler refused to replay reads
+            `refused`.
         delivery_status:
           type: string
           enum: [delivered, stored_locally, draft, skipped, error]
+        identity_check:
+          type: string
+          enum: [checked, skipped]
+          description: >
+            Destination-mode patient identity check. `checked` means the signed
+            patient identifier hashes matched the target Patient; `skipped`
+            means the signed record carried no identifier hashes, so only the
+            patient id was compared. Recorded for audit.
         delivery_error:
           type: string
           description: >

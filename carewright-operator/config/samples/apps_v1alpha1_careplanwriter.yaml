@@ -18,6 +18,7 @@ spec:
     credentials:
       secretRef: {name: smart-client-credentials}
     issAllowlist: [https://ehr.example.test/fhir/R4/]
+    writeTargetIssuers: [https://ehr.example.test/fhir/R4/]
     publicOrigin: https://writer.example.test
     redirectURI: https://writer.example.test/api/v1/launch/callback
     scopes: launch openid fhirUser patient/*.read user/Practitioner.read
@@ -70,13 +71,9 @@ spec:
   fhirServer:
     image: quay.io/carewright/acp-writer-fhir-srv:latest
     pythonPath: /app/src
-    extraEnv:
-      ACP_WRITE_TARGET_ISSUERS: https://ehr.example.test/fhir/R4/
   bff:
     image: quay.io/carewright/acp-writer-bff:latest
     pythonPath: /app/src
-    extraEnv:
-      ACP_WRITE_TARGET_ISSUERS: https://ehr.example.test/fhir/R4/
   ui:
     image: quay.io/carewright/acp-writer-ui:latest
   mcp:

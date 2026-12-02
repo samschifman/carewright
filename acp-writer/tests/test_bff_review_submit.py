@@ -140,6 +140,17 @@ def test_invalid_bundle_is_refused_and_nothing_is_recorded(client):
     assert 'run-1/approvals/0.json' not in client.store.records
 
 
+def test_unreadable_planning_brief_blocks_approval(client):
+    client.fake.instance['workflowdata']['composerData'] = {
+        'planning_brief_ref': 'cpg-phi:run-1/missing_brief.json',
+    }
+    response = review(client)
+    assert response.status_code == 409
+    assert response.json()['detail'] == {'error': 'artifact-invalid'}
+    client.fake.send_review.assert_not_awaited()
+    assert 'run-1/approvals/0.json' not in client.store.records
+
+
 def test_advisory_finding_requires_its_acknowledgement(client):
     _add_terminology_issue(client)
     finding_id = _advisory_id(client)

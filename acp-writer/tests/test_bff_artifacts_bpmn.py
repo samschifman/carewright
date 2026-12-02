@@ -57,11 +57,17 @@ def test_startup_reload_registers_each_versioned_template(monkeypatch):
             return super().get(ref)
 
     registered = []
+
+    def register_template(ref, cpg_id):
+        registered.append((ref, cpg_id))
+        version = ref.rsplit("/", 1)[-1].removesuffix(".template.json")
+        return {"template_id": "tpl", "version": version}
+
     monkeypatch.setattr(bff, "_artifacts_store", Store())
     monkeypatch.setattr(bff, "_register_metadata", lambda ref: None)
     monkeypatch.setattr(bff, "_register_dmn_model", lambda *args: None)
     monkeypatch.setattr(bff, "_register_recommendations", lambda *args: None)
-    monkeypatch.setattr(bff, "_register_automation_template", lambda ref, cpg_id: registered.append((ref, cpg_id)))
+    monkeypatch.setattr(bff, "_register_automation_template", register_template)
 
     bff._reload_cpg_artifacts()
 

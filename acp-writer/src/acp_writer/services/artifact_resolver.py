@@ -315,6 +315,7 @@ def enrich_run_detail(
 
     first_error: dict[str, str] | None = None
     resolved_bundle: dict | None = None
+    unavailable: list[str] = []
     store = phi_store or artifacts_store
 
     def _record_error(step_key: str, message: str) -> None:
@@ -354,26 +355,32 @@ def enrich_run_detail(
     if "error" in composer_raw:
         _record_error("compose_plan", str(composer_raw["error"]))
     elif composer_raw:
-        brief = composer_raw
         ref = composer_raw.get("planning_brief_ref")
-        if ref and phi_store:
-            resolved = _fetch_ref(phi_store, ref)
-            if resolved:
-                brief = resolved
-        planning_brief = brief.get("planning_brief", brief)
+        if ref:
+            resolved = _fetch_ref(phi_store, ref) if phi_store else None
+            if resolved is None:
+                unavailable.append("planning-brief")
+                planning_brief = None
+            else:
+                planning_brief = resolved.get("planning_brief", resolved)
+        else:
+            planning_brief = composer_raw.get("planning_brief", composer_raw)
 
     # --- FHIR generation → CarePlanView ---
     fhir_gen_raw = wd.get("fhirGenData") or {}
     if "error" in fhir_gen_raw:
         _record_error("generate_bundle", str(fhir_gen_raw["error"]))
     elif fhir_gen_raw:
-        bundle = fhir_gen_raw
         ref = fhir_gen_raw.get("fhir_bundle_ref")
-        if ref and phi_store:
-            resolved = _fetch_ref(phi_store, ref)
-            if resolved:
-                bundle = resolved
-        fhir_bundle = bundle.get("fhir_bundle", bundle)
+        if ref:
+            resolved = _fetch_ref(phi_store, ref) if phi_store else None
+            if resolved is None:
+                unavailable.append("care-plan-bundle")
+                fhir_bundle = None
+            else:
+                fhir_bundle = resolved.get("fhir_bundle", resolved)
+        else:
+            fhir_bundle = fhir_gen_raw.get("fhir_bundle", fhir_gen_raw)
         resolved_bundle = fhir_bundle if isinstance(fhir_bundle, dict) else None
         if isinstance(fhir_bundle, dict) and fhir_bundle.get("resourceType") == "Bundle":
             detail["artifactRevision"] = artifact_revision(fhir_bundle)
@@ -477,6 +484,7 @@ def enrich_run_detail(
         bundle=resolved_bundle,
         brief=planning_brief if isinstance(planning_brief, dict) else None,
         workflow_data=wd,
+        unavailable_artifacts=unavailable,
     )
 
     return detail

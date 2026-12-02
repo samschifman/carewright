@@ -157,6 +157,7 @@ def _update_on_server(server_ref: str, resource: dict) -> bool:
         return False
 
 
+@trace_safe(name="fhir_server_writer.read_on_server")
 def _read_on_server(server_ref: str) -> dict | None:
     """Read the server's copy of a resource so an update does not overwrite it."""
     url = f"{FHIR_SERVER_URL}/{server_ref}"
@@ -193,6 +194,8 @@ def fhir_server_writer(state: CarePlanComposerState) -> dict:
     approval_record = state.get("approval_record")
 
     approval_job = None
+    job_error: str | None = None
+    identity_check: str | None = None
     if initial_status == "active":
         # Deployed (SonataFlow) approval lands here with approved=True. Apply the
         # SAME full transition the monolith approve endpoint uses so the split
@@ -200,6 +203,27 @@ def fhir_server_writer(state: CarePlanComposerState) -> dict:
         # just the security-tag swap it did before (issue #169 F1).
         reviewer = _state_reviewer(state)
         apply_approval_transition(bundle, reviewer)
+        # Run the destination check BEFORE any approval job or care-plan record
+        # exists: a definitive refusal must leave nothing to persist or replay,
+        # while an unreachable target is remembered and retried at startup.
+        if isinstance(approval_record, dict):
+            try:
+                auth_headers = _get_auth_headers()
+            except AuthUnavailable:
+                job_error = "ehr-auth-failed"
+            else:
+                try:
+                    destination_check = check_destination(
+                        approval_record, bundle,
+                        base_url=FHIR_SERVER_URL, headers=auth_headers,
+                    )
+                except DestinationUnreachable as exc:
+                    job_error = exc.code
+                    logger.warning('Destination check could not reach the EHR code=%s', exc.code)
+                else:
+                    identity_check = (destination_check or {}).get("identity_check")
+                # An HTTPException refusal propagates here, before the job and
+                # the _care_plans entry are created.
         approval_job, _was_existing = _start_approval_job(
             careplan_id, bundle, reviewer,
             patient_reference=state.get("patient_reference", ""),
@@ -228,33 +252,15 @@ def fhir_server_writer(state: CarePlanComposerState) -> dict:
             "delivery_status": "draft",
         }
 
-    if isinstance(approval_record, dict):
-        try:
-            try:
-                auth_headers = _get_auth_headers()
-            except AuthUnavailable:
-                delivery = {
-                    "delivery_status": "error",
-                    "delivery_error": "ehr-auth-failed",
-                    "fhir_server_response": {},
-                    "server_ids": {},
-                }
-                _care_plans[careplan_id].update(delivery)
-                return {"careplan_id": careplan_id, **delivery}
-            check_destination(
-                approval_record, bundle,
-                base_url=FHIR_SERVER_URL, headers=auth_headers,
-            )
-        except DestinationUnreachable as exc:
-            delivery = {
-                "delivery_status": "error",
-                "delivery_error": exc.code,
-                "fhir_server_response": {},
-                "server_ids": {},
-            }
-            _care_plans[careplan_id].update(delivery)
-            logger.warning('Destination check could not reach the EHR code=%s', exc.code)
-            return {"careplan_id": careplan_id, **delivery}
+    if job_error:
+        delivery = {
+            "delivery_status": "error",
+            "delivery_error": job_error,
+            "fhir_server_response": {},
+            "server_ids": {},
+        }
+        _care_plans[careplan_id].update(delivery)
+        return {"careplan_id": careplan_id, **delivery}
 
     publication = None
     record_job = approval_job
@@ -263,6 +269,8 @@ def fhir_server_writer(state: CarePlanComposerState) -> dict:
         delivery = _post_bundle(bundle)
     else:
         delivery, record_job, publication = resumed
+    if identity_check is not None:
+        delivery["identity_check"] = identity_check
     if delivery.get("delivery_status") == "delivered":
         delivery["verification"] = _verify_delivery(bundle, delivery)
         _care_plans[careplan_id]["verification"] = delivery["verification"]
@@ -610,6 +618,22 @@ def get_care_plan(careplan_id: str) -> dict | None:
     return _care_plans.get(careplan_id)
 
 
+def apply_retry_result_to_care_plan(careplan_id: str, job: dict | None) -> None:
+    """Reflect a publication retry's verification result on the in-memory plan.
+
+    Never changes the plan's status: delivery sets ``active``, and a withdrawn
+    or refused plan must keep its status.
+    """
+    if not isinstance(job, dict):
+        return
+    plan = _care_plans.get(careplan_id)
+    if plan is None:
+        return
+    verification = job.get("verification")
+    if isinstance(verification, dict):
+        plan["verification"] = verification
+
+
 def rehydrate_care_plans_from_jobs() -> int:
     """Rebuild the in-memory care-plan index from the durable approval jobs.
 
@@ -647,6 +671,7 @@ def rehydrate_care_plans_from_jobs() -> int:
             "bundle": bundle,
             "status": (
                 "entered-in-error" if withdrawn
+                else "refused" if job.get("state") == "refused"
                 else ("active" if server_ids else "approved-undelivered")
             ),
             "patient_reference": patient_reference,

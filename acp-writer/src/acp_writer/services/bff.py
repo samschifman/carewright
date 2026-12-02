@@ -14,7 +14,9 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
+from copy import deepcopy
 from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
@@ -345,14 +347,32 @@ _registration: dict[tuple[str, str, str], dict] = {}
 _inventory: dict[str, dict] = {}
 _inventory_listed = False
 _ready_cache: dict[str, object] = {"at": 0.0, "ready": False}
+# Serializes registrations (reload and notifications) and guards the records
+# above. Registration holds it across downstream calls, so readiness checks
+# must never wait on it for long; see _library_ready.
+_inventory_lock = threading.RLock()
+# Bumped on every inventory/registration change, so a readiness verdict reached
+# on a snapshot is not cached if the state moved while it was being computed.
+_ready_generation = 0
 READY_CACHE_SECONDS = 30
+READY_LOCK_TIMEOUT_SECONDS = 2.0
 REGISTRATION_RETRY_INTERVAL = 30
-REGISTRATION_RETRY_ROUNDS = 20
+REGISTRATION_RETRY_MAX_INTERVAL = 300
+REGISTRATION_ALERT_ROUNDS = 20
+REGISTRATION_BUSY_CODE = "registration-in-progress"
 
 
 def _invalidate_ready_cache() -> None:
-    _ready_cache["at"] = 0.0
-    _ready_cache["ready"] = False
+    global _ready_generation
+    with _inventory_lock:
+        _ready_generation += 1
+        _ready_cache["at"] = 0.0
+        _ready_cache["ready"] = False
+
+
+def _registration_busy() -> dict:
+    """The readiness failure reported while registration holds the inventory."""
+    return {"cpgId": None, "kind": "registration", "name": "", "code": REGISTRATION_BUSY_CODE}
 
 
 def _failure_code(exc: Exception) -> str:
@@ -364,46 +384,80 @@ def _failure_code(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def _attempt(kind: str, cpg_id: str, name: str, fn):
-    """Run one registration and record its outcome; never raise."""
+def _attempt(kind: str, cpg_id: str, key: str, fn, display_name: str | None = None):
+    """Run one registration and record its outcome; never raise.
+
+    ``key`` is the scheme shared by the promotion and reload paths: the kind for
+    metadata/recommendations and the object ref for DMN/BPMN. ``display_name``
+    is kept only for human-readable status output.
+    """
+    name = display_name or key
     try:
         value = fn()
     except Exception as exc:
         code = _failure_code(exc)
-        _registration[(cpg_id, kind, name)] = {"status": "failed", "code": code}
+        with _inventory_lock:
+            _registration[(cpg_id, kind, key)] = {"status": "failed", "code": code, "name": name}
         logger.warning(
             "Artifact registration failed kind=%s cpg_id=%s code=%s", kind, cpg_id, code)
         _invalidate_ready_cache()
         return False, code
-    _registration[(cpg_id, kind, name)] = {"status": "registered", "code": "ok"}
+    with _inventory_lock:
+        _registration[(cpg_id, kind, key)] = {"status": "registered", "code": "ok", "name": name}
     _invalidate_ready_cache()
     return True, value
 
 
-def _record_failure(kind: str, cpg_id: str, name: str, code: str) -> None:
-    _registration[(cpg_id, kind, name)] = {"status": "failed", "code": code}
-    _invalidate_ready_cache()
+def _drift(
+    kind: str, cpg_id: str, key: str, code: str, display_name: str | None = None,
+) -> dict:
+    """One downstream problem found by reconciliation; recorded by _record_drift."""
+    return {"cpgId": cpg_id, "kind": kind, "key": key, "name": display_name or key, "code": code}
 
 
-def _mark_failed(kind: str, cpg_id: str, name: str, code: str) -> dict:
-    _record_failure(kind, cpg_id, name, code)
-    return {"cpgId": cpg_id, "kind": kind, "name": name, "code": code}
+def _drift_view(problem: dict) -> dict:
+    """The status-facing shape of a drift problem (no registration key)."""
+    return {name: problem[name] for name in ("cpgId", "kind", "name", "code")}
+
+
+def _record_drift(problems: list[dict], generation: int) -> bool:
+    """Record drift found on a snapshot as registration failures.
+
+    Never waits long for ``_inventory_lock``. If registration holds it, or the
+    state changed since the snapshot was taken, the problems describe state that
+    is being (or has been) rebuilt, so they are not recorded. Returns whether
+    they were recorded.
+    """
+    if not _inventory_lock.acquire(timeout=READY_LOCK_TIMEOUT_SECONDS):
+        return False
+    try:
+        if _ready_generation != generation:
+            return False
+        for problem in problems:
+            _registration[(problem["cpgId"], problem["kind"], problem["key"])] = {
+                "status": "failed", "code": problem["code"], "name": problem["name"],
+            }
+        _invalidate_ready_cache()
+        return True
+    finally:
+        _inventory_lock.release()
 
 
 def _failed_registrations() -> list[dict]:
-    return [
-        {"cpgId": cpg_id, "kind": kind, "name": name, "code": info["code"]}
-        for (cpg_id, kind, name), info in sorted(_registration.items())
-        if info.get("status") == "failed"
-    ]
+    with _inventory_lock:
+        return [
+            {"cpgId": cpg_id, "kind": kind, "name": info.get("name", key), "code": info["code"]}
+            for (cpg_id, kind, key), info in sorted(_registration.items())
+            if info.get("status") == "failed"
+        ]
 
 
 def _inventory_entry(cpg_id: str) -> dict:
     return _inventory.setdefault(cpg_id, {
         "metadata": None,
         "recommendations": None,
-        "models": [],
-        "templates": [],
+        "models": {},
+        "templates": {},
     })
 
 
@@ -424,60 +478,16 @@ async def artifacts_available(request: Request):
     logger.info("Received artifact notification for CPG %s (%d artifacts)", cpg_id, len(artifacts))
 
     results: dict = {"status": "ok", "registered": 0, "errors": []}
-    entry = _inventory_entry(cpg_id)
 
     for artifact in artifacts:
-        art_type = artifact.get("type", "")
-        kind = art_type if art_type in _ARTIFACT_TYPES else "unknown"
-        name = str(artifact.get("name") or "")
-        ref = artifact.get("ref", "")
-        if not ref:
+        outcome = await asyncio.to_thread(_process_notification_artifact, cpg_id, artifact)
+        if outcome is None:
             continue
-        try:
-            _published_artifact_ref(ref)
-        except ValueError:
-            logger.error(
-                "Rejected %s artifact with a reference outside the published area", kind)
-            results["errors"].append({"kind": kind, "name": name, "code": "invalid-ref"})
-            _record_failure(kind, cpg_id, name, "invalid-ref")
-            continue
-
-        if art_type == "metadata":
-            ok, value = _attempt(
-                "metadata", cpg_id, "metadata", lambda: _register_metadata(ref))
-            if ok:
-                entry["metadata"] = value
-        elif art_type == "dmn":
-            key_name = name or ref
-            model_id = artifact.get("model_id")
-            ok, value = _attempt(
-                "dmn", cpg_id, key_name,
-                lambda: _register_dmn_model(
-                    ref, name or "unknown", cpg_id, model_id=model_id),
-            )
-            if ok:
-                entry["models"].append({"name": key_name, **value})
-        elif art_type == "recommendations":
-            ok, value = _attempt(
-                "recommendations", cpg_id, "recommendations",
-                lambda: _register_recommendations(ref, cpg_id))
-            if ok:
-                entry["recommendations"] = value
-        elif art_type == "bpmn":
-            template_name = name or ref
-            ok, value = _attempt(
-                "bpmn", cpg_id, template_name,
-                lambda: _register_automation_template(ref, cpg_id))
-            if ok:
-                entry["templates"].append(value)
-        else:
-            logger.debug("Skipping artifact type %s", art_type)
-            continue
-
-        if ok:
+        if outcome.get("registered"):
             results["registered"] += 1
-        else:
-            results["errors"].append({"kind": kind, "name": name, "code": value})
+        elif outcome.get("error"):
+            results["errors"].append(
+                {"kind": outcome["kind"], "name": outcome["name"], "code": outcome["code"]})
 
     if results["errors"]:
         results["status"] = "partial"
@@ -486,6 +496,68 @@ async def artifacts_available(request: Request):
         cpg_id, results["registered"], len(results["errors"]),
     )
     return results
+
+
+@trace_safe(name="bff.process_notification_artifact", ids=("cpg_id",))
+def _process_notification_artifact(cpg_id: str, artifact: dict) -> dict | None:
+    """Register one delivered artifact (blocking; run via asyncio.to_thread)."""
+    art_type = artifact.get("type", "")
+    kind = art_type if art_type in _ARTIFACT_TYPES else "unknown"
+    name = str(artifact.get("name") or "")
+    ref = artifact.get("ref", "")
+    if not ref:
+        return None
+    try:
+        _published_artifact_ref(ref)
+    except ValueError:
+        logger.error("Rejected %s artifact with a reference outside the published area", kind)
+        return {"kind": kind, "name": name, "code": "invalid-ref", "error": True}
+
+    with _inventory_lock:
+        entry = _inventory_entry(cpg_id)
+        if art_type == "metadata":
+            ok, value = _attempt(
+                "metadata", cpg_id, "metadata",
+                lambda: _register_metadata(ref), display_name="metadata")
+            if ok:
+                entry["metadata"] = value
+        elif art_type == "dmn":
+            model_id = artifact.get("model_id")
+            ok, value = _attempt(
+                "dmn", cpg_id, ref,
+                lambda: _register_dmn_model(
+                    ref, name or "unknown", cpg_id, model_id=model_id),
+                display_name=name or ref,
+            )
+            if ok:
+                model_key = value.get("id") or ref
+                entry["models"][model_key] = {"name": name or ref, "ref": ref, **value}
+        elif art_type == "recommendations":
+            ok, value = _attempt(
+                "recommendations", cpg_id, "recommendations",
+                lambda: _register_recommendations(ref, cpg_id), display_name="recommendations")
+            if ok:
+                entry["recommendations"] = value
+        elif art_type == "bpmn":
+            ok, value = _attempt(
+                "bpmn", cpg_id, ref,
+                lambda: _register_automation_template(ref, cpg_id),
+                display_name=name or ref,
+            )
+            if ok and isinstance(value, dict) and value.get("template_id") is not None:
+                template_id = value["template_id"]
+                entry["templates"][template_id] = {
+                    "template_id": template_id, "version": value.get("version"),
+                    "ref": ref, "name": name or ref,
+                }
+        else:
+            logger.debug("Skipping artifact type %s", art_type)
+            return None
+
+    _invalidate_ready_cache()
+    if ok:
+        return {"kind": kind, "name": name, "registered": True}
+    return {"kind": kind, "name": name, "code": value, "error": True}
 
 
 def _register_metadata(ref: str) -> dict:
@@ -584,6 +656,7 @@ def _register_automation_template(ref: str, cpg_id: str) -> dict:
     }
 
 
+@trace_safe(name="bff.list_published_keys")
 def _list_published_keys(client) -> list[str]:
     keys: list[str] = []
     token = None
@@ -601,10 +674,19 @@ def _list_published_keys(client) -> list[str]:
     return keys
 
 
-def _ordered_template_keys(keys: list[str], latest_keys: list[str] = ()) -> list[str]:
-    """Latest version first, then older versions, per template."""
+def _ordered_template_keys(
+    keys: list[str], latest_keys: list[str] = (),
+) -> tuple[list[str], dict[str, str]]:
+    """Older versions first and the latest last, so the latest registration
+    becomes current downstream.
+
+    Returns the ordered keys and the ``{template_id: latest_version}`` map read
+    from each ``latest.json`` pointer. A template with no readable pointer is
+    absent from the map, so callers fall back to the last version registered.
+    """
     latest: dict[str, str] = {}
     for key in latest_keys:
+        template_id = key.rsplit("/", 2)[-2]
         try:
             pointer = _artifacts_store.get(_published_artifact_ref(f"cpg-artifacts:{key}"))
         except Exception as exc:
@@ -612,44 +694,68 @@ def _ordered_template_keys(keys: list[str], latest_keys: list[str] = ()) -> list
                 'Could not read latest template pointer exception_type=%s (details redacted)',
                 type(exc).__name__)
             continue
-        latest[key.rsplit("/", 2)[-2]] = pointer.get("version")
-    return sorted(keys, key=lambda key: (
+        version = pointer.get("version")
+        if version is not None:
+            latest[template_id] = version
+    ordered = sorted(keys, key=lambda key: (
         key.rsplit("/", 2)[-2],
         key.rsplit("/", 1)[-1].removesuffix(".template.json")
         == latest.get(key.rsplit("/", 2)[-2]),
         key,
     ))
+    return ordered, latest
 
 
+@trace_safe(name="bff.register_cpg_inventory", ids=("cpg_id",))
 def _register_cpg_inventory(cpg_id: str, listing: dict) -> dict:
-    entry = {"metadata": None, "recommendations": None, "models": [], "templates": []}
+    entry = {"metadata": None, "recommendations": None, "models": {}, "templates": {}}
     if listing.get("metadata"):
         ok, value = _attempt(
             "metadata", cpg_id, "metadata",
-            lambda: _register_metadata(listing["metadata"]))
+            lambda: _register_metadata(listing["metadata"]), display_name="metadata")
         if ok:
             entry["metadata"] = value
     for ref, name in sorted(listing.get("dmn", {}).items()):
         ok, value = _attempt(
-            "dmn", cpg_id, name,
-            lambda ref=ref, name=name: _register_dmn_model(ref, name, cpg_id))
+            "dmn", cpg_id, ref,
+            lambda ref=ref, name=name: _register_dmn_model(ref, name, cpg_id),
+            display_name=name)
         if ok:
-            entry["models"].append({"name": name, **value})
+            model_key = value.get("id") or ref
+            entry["models"][model_key] = {"name": name, "ref": ref, **value}
     if listing.get("recommendations"):
         ok, value = _attempt(
             "recommendations", cpg_id, "recommendations",
-            lambda: _register_recommendations(listing["recommendations"], cpg_id))
+            lambda: _register_recommendations(listing["recommendations"], cpg_id),
+            display_name="recommendations")
         if ok:
             entry["recommendations"] = value
-    for key in _ordered_template_keys(
-            listing.get("templates", []), listing.get("latest", [])):
+    ordered_templates, latest = _ordered_template_keys(
+        listing.get("templates", []), listing.get("latest", []))
+    for key in ordered_templates:
         ref = f"cpg-artifacts:{key}"
         ok, value = _attempt(
             "bpmn", cpg_id, ref,
-            lambda ref=ref: _register_automation_template(ref, cpg_id))
-        if ok:
-            entry["templates"].append(value)
+            lambda ref=ref: _register_automation_template(ref, cpg_id),
+            display_name=_template_display_name(ref))
+        if ok and isinstance(value, dict) and value.get("template_id") is not None:
+            template_id = value["template_id"]
+            version = value.get("version")
+            expected_version = latest.get(template_id)
+            if expected_version is None or version == expected_version:
+                entry["templates"][template_id] = {
+                    "template_id": template_id, "version": version, "ref": ref,
+                    "name": _template_display_name(ref),
+                }
     return entry
+
+
+def _template_display_name(ref: str) -> str:
+    """Readable label for a template ref; identifiers only, no clinical text."""
+    key = ref.split(":", 1)[1] if ":" in ref else ref
+    parts = key.rsplit("/", 1)[-1].removesuffix(".template.json")
+    template_id = key.rsplit("/", 2)[-2] if key.count("/") >= 2 else parts
+    return template_id
 
 
 @trace_safe(name="bff.reload_cpg_artifacts")
@@ -695,16 +801,30 @@ def _reload_cpg_artifacts() -> None:
         elif rest.startswith("bpmn/") and rest.endswith("/latest.json"):
             listing.setdefault("latest", []).append(key)
 
-    _inventory_listed = True
-    _inventory.clear()
-    for cpg_id, listing in sorted(listings.items()):
-        logger.info("Reloading CPG artifacts for %s", cpg_id)
-        _inventory[cpg_id] = _register_cpg_inventory(cpg_id, listing)
+    with _inventory_lock:
+        _inventory_listed = True
+        # A full reload is authoritative: drop last-attempt records so a failure
+        # recorded by a notification cannot latch readiness off forever.
+        _registration.clear()
+        _inventory.clear()
+        for cpg_id, listing in sorted(listings.items()):
+            logger.info("Reloading CPG artifacts for %s", cpg_id)
+            _inventory[cpg_id] = _register_cpg_inventory(cpg_id, listing)
     _invalidate_ready_cache()
 
 
-def _reconcile_downstream() -> tuple[bool, list[dict]]:
-    """Compare the inventory with what the downstream services actually hold."""
+@trace_safe(name="bff.reconcile_downstream")
+def _reconcile_downstream(inventory: dict | None = None) -> list[dict]:
+    """Compare the inventory with what the downstream services actually hold.
+
+    Returns the drift problems found (empty when everything is current) without
+    recording them. Runs without holding ``_inventory_lock``: it works on
+    ``inventory`` (a snapshot taken by the caller, or one taken here) so slow
+    downstream calls never block registration or other readiness checks.
+    """
+    if inventory is None:
+        with _inventory_lock:
+            inventory = deepcopy(_inventory)
     models_resp = http_requests.get(
         f"{DECISION_ENGINE_URL}/api/v1/decisions/models", timeout=5)
     models_resp.raise_for_status()
@@ -725,116 +845,164 @@ def _reconcile_downstream() -> tuple[bool, list[dict]]:
     templates_resp = http_requests.get(
         f"{DECISION_ENGINE_URL}/api/v1/automation/templates", timeout=5)
     templates_resp.raise_for_status()
-    template_keys = {
-        ((t.get("summary") or {}).get("id"), (t.get("summary") or {}).get("version"))
+    listed_latest = {
+        (t.get("summary") or {}).get("id"): (t.get("summary") or {}).get("version")
         for t in templates_resp.json()
     }
 
-    failures: list[dict] = []
-    for cpg_id, entry in sorted(_inventory.items()):
+    problems: list[dict] = []
+    for cpg_id, entry in sorted(inventory.items()):
         metadata = entry.get("metadata")
         guideline = guidelines_by_id.get(cpg_id)
         if metadata is not None:
             if guideline is None:
-                for kind in ("metadata", "recommendations"):
-                    failures.append(_mark_failed(kind, cpg_id, kind, "missing-downstream"))
-                for model in entry.get("models", []):
-                    failures.append(_mark_failed("dmn", cpg_id, model.get("name", ""), "missing-downstream"))
-                for template in entry.get("templates", []):
-                    failures.append(_mark_failed(
-                        "bpmn", cpg_id,
-                        template.get("name") or template.get("template_id") or "",
-                        "missing-downstream"))
+                problems.append(_drift(
+                    "metadata", cpg_id, "metadata", "missing-downstream"))
+                problems.append(_drift(
+                    "recommendations", cpg_id, "recommendations", "missing-downstream"))
+                for model in entry.get("models", {}).values():
+                    problems.append(_drift(
+                        "dmn", cpg_id, model.get("ref"),
+                        "missing-downstream", display_name=model.get("name")))
+                for template in entry.get("templates", {}).values():
+                    problems.append(_drift(
+                        "bpmn", cpg_id, template.get("ref"),
+                        "missing-downstream", display_name=template.get("name")))
                 continue
             if guideline.get("content_digest") != metadata.get("content_digest"):
-                failures.append(_mark_failed("metadata", cpg_id, "metadata", "stale-downstream"))
+                problems.append(_drift(
+                    "metadata", cpg_id, "metadata", "stale-downstream"))
 
-        for model in entry.get("models", []):
+        for model in entry.get("models", {}).values():
             downstream = models_by_id.get(model.get("id"))
             if downstream is None:
-                failures.append(_mark_failed("dmn", cpg_id, model.get("name", ""), "missing-downstream"))
+                problems.append(_drift(
+                    "dmn", cpg_id, model.get("ref"),
+                    "missing-downstream", display_name=model.get("name")))
             elif downstream.get("content_digest") != model.get("content_digest"):
-                failures.append(_mark_failed("dmn", cpg_id, model.get("name", ""), "stale-downstream"))
+                problems.append(_drift(
+                    "dmn", cpg_id, model.get("ref"),
+                    "stale-downstream", display_name=model.get("name")))
 
         recommendations = entry.get("recommendations")
         if recommendations:
             downstream = rec_by_cpg.get(cpg_id)
             if downstream is None:
-                failures.append(_mark_failed(
+                problems.append(_drift(
                     "recommendations", cpg_id, "recommendations", "missing-downstream"))
             elif (downstream.get("digest") != recommendations.get("content_digest")
                   or downstream.get("count") != recommendations.get("count")):
-                failures.append(_mark_failed(
+                problems.append(_drift(
                     "recommendations", cpg_id, "recommendations", "stale-downstream"))
 
-        for template in entry.get("templates", []):
-            key = (template.get("template_id"), template.get("version"))
-            if key not in template_keys:
-                failures.append(_mark_failed(
-                    "bpmn", cpg_id,
-                    template.get("name") or template.get("template_id") or "",
-                    "missing-downstream"))
+        for template_id, template in entry.get("templates", {}).items():
+            listed_version = listed_latest.get(template_id)
+            if listed_version is None:
+                problems.append(_drift(
+                    "bpmn", cpg_id, template.get("ref"),
+                    "missing-downstream", display_name=template.get("name")))
+            elif listed_version != template.get("version"):
+                problems.append(_drift(
+                    "bpmn", cpg_id, template.get("ref"),
+                    "stale-downstream", display_name=template.get("name")))
 
-    return (not failures, failures)
+    return problems
 
 
+@trace_safe(name="bff.library_ready")
 def _library_ready() -> tuple[bool, list[dict]]:
-    """Whether every published artifact is registered downstream and current."""
+    """Whether every published artifact is registered downstream and current.
+
+    Never waits long for ``_inventory_lock``: a reload or notification holds it
+    while re-registering, which can take minutes against a slow downstream, and
+    a run request must get a prompt "not ready" instead of hanging. The
+    downstream comparison runs outside the lock on a snapshot of the inventory;
+    a "ready" verdict is cached, and drift is recorded, only if nothing changed
+    in the meantime and the lock is free within the same short wait.
+    """
     if not _artifacts_store:
         return True, []
-    if not _inventory_listed:
-        return False, _failed_registrations()
-    failures = _failed_registrations()
-    if failures:
-        return False, failures
-    now = time.monotonic()
-    if _ready_cache.get("ready") and (now - float(_ready_cache.get("at") or 0.0)) < READY_CACHE_SECONDS:
-        return True, []
+    if not _inventory_lock.acquire(timeout=READY_LOCK_TIMEOUT_SECONDS):
+        return False, [_registration_busy()]
     try:
-        ready, failures = _reconcile_downstream()
+        if not _inventory_listed:
+            return False, _failed_registrations()
+        failures = _failed_registrations()
+        if failures:
+            return False, failures
+        now = time.monotonic()
+        if _ready_cache.get("ready") and (now - float(_ready_cache.get("at") or 0.0)) < READY_CACHE_SECONDS:
+            return True, []
+        snapshot = deepcopy(_inventory)
+        generation = _ready_generation
+    finally:
+        _inventory_lock.release()
+
+    try:
+        problems = _reconcile_downstream(snapshot)
     except Exception as exc:
         logger.warning(
             'Downstream reconciliation failed exception_type=%s (details redacted)',
             type(exc).__name__)
-        return False, _failed_registrations() or [
+        return False, [
             {"cpgId": None, "kind": "downstream", "name": "", "code": type(exc).__name__}
         ]
-    if not ready:
-        return False, failures
-    _ready_cache["at"] = now
-    _ready_cache["ready"] = True
-    return True, []
+    if problems:
+        _record_drift(problems, generation)
+        return False, [_drift_view(problem) for problem in problems]
+
+    if not _inventory_lock.acquire(timeout=READY_LOCK_TIMEOUT_SECONDS):
+        return False, [_registration_busy()]
+    try:
+        if _ready_generation != generation:
+            # A registration or reload changed the state while we compared:
+            # the verdict is about a snapshot that is no longer current.
+            return False, _failed_registrations() or [_registration_busy()]
+        _ready_cache["at"] = now
+        _ready_cache["ready"] = True
+        return True, []
+    finally:
+        _inventory_lock.release()
 
 
-def _registration_retry_round(rounds_left: int) -> bool:
-    """One retry round; returns True when another round could help."""
+@trace_safe(name="bff.registration_retry_round")
+def _registration_retry_round() -> str:
+    """One supervision round: 'disabled', 'ready', 'busy' or 'reloaded'."""
     if not _artifacts_store:
-        return False
-    if not _inventory_listed:
-        _reload_cpg_artifacts()
-        return True
-    failures = _failed_registrations()
-    if not failures:
-        return False
-    if rounds_left <= 0:
-        logger.error(
-            "Artifact registration retries exhausted failures=%s",
-            [{"cpgId": f["cpgId"], "kind": f["kind"], "code": f["code"]} for f in failures],
-        )
-        return False
+        return "disabled"
+    if _inventory_listed and not _failed_registrations():
+        ready, failures = _library_ready()  # reconciles at most every READY_CACHE_SECONDS;
+        if ready:                           # drift is recorded as failures by _record_drift
+            return "ready"
+        if failures and all(f.get("code") == REGISTRATION_BUSY_CODE for f in failures):
+            # A notification is registering right now; check again next round
+            # rather than queue a full reload behind it.
+            return "busy"
     _reload_cpg_artifacts()
-    return True
+    return "reloaded"
 
 
 async def _registration_retry_loop():
-    rounds = 0
+    failing = 0
     while True:
-        await asyncio.sleep(REGISTRATION_RETRY_INTERVAL)
-        keep_going = await asyncio.to_thread(
-            _registration_retry_round, REGISTRATION_RETRY_ROUNDS - rounds)
-        if not keep_going:
+        delay = REGISTRATION_RETRY_INTERVAL if failing == 0 else min(
+            REGISTRATION_RETRY_INTERVAL * 2 ** min(failing, 4), REGISTRATION_RETRY_MAX_INTERVAL)
+        await asyncio.sleep(delay)
+        try:
+            outcome = await asyncio.to_thread(_registration_retry_round)
+        except Exception as exc:
+            logger.warning('Registration round failed exception_type=%s', type(exc).__name__)
+            outcome = "error"
+        if outcome == "disabled":
             return
-        rounds += 1
+        if outcome == "ready":
+            failing = 0
+        elif outcome != "busy":
+            failing += 1
+        if failing == REGISTRATION_ALERT_ROUNDS:
+            logger.error("Artifact registration still failing after %d rounds failures=%s", failing,
+                         [{"cpgId": f["cpgId"], "kind": f["kind"], "code": f["code"]}
+                          for f in _failed_registrations()])
 
 
 # ---------------------------------------------------------------------------

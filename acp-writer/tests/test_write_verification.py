@@ -410,3 +410,21 @@ def test_a_dropped_reference_in_the_server_copy_is_missing():
         item['reason'] == 'missing-reference' and item['path'] == 'addresses'
         for item in result['unresolved']
     )
+
+
+def test_signed_hashes_with_no_target_identifiers_is_a_mismatch():
+    get = FakeGet(body={'resourceType': 'Patient', 'id': PATIENT, 'identifier': []})
+    with pytest.raises(HTTPException) as exc:
+        _check(_record(), _destination_bundle(), get)
+    assert exc.value.status_code == 409
+    assert exc.value.detail == {'error': 'destination-patient-mismatch'}
+
+
+def test_a_record_without_hashes_records_an_auditable_skip():
+    result = _check(_record(hashes=[]), _destination_bundle(), FakeGet())
+    assert result == {'identity_check': 'skipped'}
+
+
+def test_a_checked_identity_is_reported_when_hashes_match():
+    result = _check(_record(), _destination_bundle(), FakeGet())
+    assert result == {'identity_check': 'checked'}

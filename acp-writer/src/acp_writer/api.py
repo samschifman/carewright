@@ -653,6 +653,8 @@ def retry_automation_publication(careplan_id: str):
     result = get_publisher().retry(careplan_id)
     if result is None:
         raise HTTPException(status_code=404, detail="No publication job found")
+    from acp_writer.nodes.fhir_server_writer import apply_retry_result_to_care_plan
+    apply_retry_result_to_care_plan(careplan_id, result)
     return publication_status_view(result)
 
 

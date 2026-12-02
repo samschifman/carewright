@@ -47,6 +47,7 @@ completed.
 | `structure` | `empty` | blocking | the bundle has no entries and is not a no-guideline brief |
 | `pipeline` | `step-failed` | blocking | a workflow step called back with an error |
 | `pipeline` | `generation-error` | blocking | bundle generation reported an error |
+| `pipeline` | `artifact-unavailable` | blocking | a stored artifact for the run (planning brief or care-plan bundle) could not be read, so its findings cannot be computed |
 | `destination` | `issuer-not-write-target` | blocking | the run was launched from an EHR that is not a declared write target and patient import is not enabled |
 | `outcome` | `no-action` | advisory | the bundle is empty, the brief records no applicable guideline, and every guideline was checked and none matched |
 | `outcome` | `applicability-unresolved` | blocking | the bundle is empty while a guideline was skipped for missing metadata or exclusions |
@@ -225,16 +226,51 @@ is recorded unresolved and never fetched, and a scan that cannot finish (too man
 references, a read error, an incomplete id map) is `unavailable`, never
 `verified`.
 
+When the process dies between the FHIR transaction and `record_write`, startup
+recovery searches for the CarePlan by identifier and rebuilds the id map from the
+destination instead of re-posting the transaction. It maps `CarePlan.goal` and
+`CarePlan.activity` positionally, then content-matches each bundle Provenance
+against the server Provenances. A reference the map already knows must agree with
+the server copy; an unknown reference is bound from the same position on the
+server copy. Target extensions (`targetPath`), agent and entity roles, identifiers
+and displays, reasons, conflict extensions and timestamps must all match, and a
+reference may not be bound twice to different ids. Identical Provenances on both
+sides are paired in order only when each side has the same count. That maps the
+AI Device and the prompt/model-card DocumentReferences without trusting a
+count-based or target-set heuristic.
+
+The Provenance search is trusted only when it completes: a transport error, a
+non-2xx page, an unparseable body, a `next` link outside the FHIR base, or more
+than the page cap leaves the lookup untrusted. A failed or partial lookup leaves
+the approval pending, and the next start retries it; it never becomes a persisted
+`recovery-incomplete`. Only a genuine non-match (an entry missing on the server,
+or an ambiguous one such as an extra duplicate) is reported as
+`{"reason": "recovery-incomplete"}` per unmapped entry (fullUrl and resource type
+only). Such a recovered write is left unpublished rather than published on trust.
+
+Retrying an unavailable readback (the manual retry endpoint and the background
+worker) re-reads the destination and can move a plan from `unavailable` to
+`verified` without restarting either pod. A `failed` readback is definitive and
+is never re-read. The run detail still reflects the SonataFlow `writeResult`
+captured at write time, so a run that once showed `ehr-write-unverified` keeps
+that code after a later successful re-verification; `GET /careplans/{id}` shows
+the current state.
+
 Before any transaction the write path also checks the **destination binding**:
 the signed record's issuer must be a configured write target, the bundle's patient
 references must name the signed patient, and, in destination mode, the patient
 must exist in the target. A mismatch answers `409 destination-mismatch`,
 `destination-patient-missing` or `destination-patient-mismatch` with no
-transaction sent. When the target cannot be reached the write is recorded as
-`ehr-unreachable` and retried at startup rather than answered with an HTTP error.
+transaction sent. The check runs before the approval job or the local plan record
+is created, so a refused write leaves nothing behind to replay. When the target
+cannot be reached the write is recorded as `ehr-unreachable` and retried at
+startup rather than answered with an HTTP error.
 
 The startup reconciler re-checks the destination before replaying an interrupted
-transaction, and verifies every written plan before it publishes anything.
+transaction, and verifies every written plan before it publishes anything. If
+that re-check refuses the destination, the job is marked `refused`, a terminal
+state that is never replayed on a later start (the local plan record reads
+`refused` too).
 
 ## Accepted limits
 
@@ -244,5 +280,13 @@ transaction, and verifies every written plan before it publishes anything.
 - Durable per-activity Provenance is deferred; the plan-level and per-activity
   provenance written with the bundle is what the destination holds.
 - Single-recommendation ingestion carries no contract version.
-- A recovered write whose id map cannot be completed from the destination is
-  left unpublished (`write-unverified`) rather than published on trust.
+- A recovered write whose id map cannot be completed from the destination (an
+  entry missing on the server, or an ambiguous Provenance match such as an extra
+  duplicate) is left unpublished (`write-unverified`) with
+  `recovery-incomplete` unresolved entries rather than published on trust. A
+  failed or partial Provenance search is not a non-match: it leaves the approval
+  pending and is retried at the next start.
+- In destination mode a signed record with no patient identifier hashes skips the
+  identifier comparison and records `identity_check: "skipped"` on the delivery
+  for audit. A signed record that carries hashes is never allowed to match a
+  target Patient with none: that is `destination-patient-mismatch`.

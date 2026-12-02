@@ -7,7 +7,9 @@ import logging
 from typing import Any
 
 from acp_writer.limits import REVIEW_PARSE_RETRIES
+from acp_writer.llm_json import strip_code_fence
 from cpg_contracts import content_to_text
+from cpg_contracts.tracing import trace_safe
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +23,7 @@ def _outcome(status: str, reason: str | None = None, issues: list[dict] | None =
     return {"status": status, "reason": reason, "issues": issues or []}
 
 
+@trace_safe(name="review.parse_review")
 def parse_review(text: Any) -> dict:
     """Parse a reviewer response. Never raises.
 
@@ -29,7 +32,7 @@ def parse_review(text: Any) -> dict:
     if not isinstance(text, str):
         return _outcome("unverified", "unparseable")
     try:
-        value = json.loads(text)
+        value = json.loads(strip_code_fence(text))
     except Exception:
         return _outcome("unverified", "unparseable")
     if not isinstance(value, dict):
@@ -55,13 +58,19 @@ def parse_review(text: Any) -> dict:
         severity = issue.get("severity")
         description = issue.get("description")
         fix = issue.get("fix")
+        resource = issue.get("resource")
         if severity not in {"error", "warning"}:
             return _outcome("unverified", "malformed-issues")
         if not isinstance(description, str) or not description.strip():
             return _outcome("unverified", "malformed-issues")
         if fix is not None and not isinstance(fix, str):
             return _outcome("unverified", "malformed-issues")
-        issues.append({"severity": severity, "description": description, "fix": fix or ""})
+        if resource is not None and not isinstance(resource, str):
+            return _outcome("unverified", "malformed-issues")
+        record = {"severity": severity, "description": description, "fix": fix or ""}
+        if isinstance(resource, str):
+            record["resource"] = resource
+        issues.append(record)
 
     if normalised_verdict == "REVISE":
         if not issues:
@@ -74,6 +83,7 @@ def parse_review(text: Any) -> dict:
     return _outcome("approved", issues=issues)
 
 
+@trace_safe(name="review.run_review")
 def run_review(llm, messages: list[dict], *, retries: int = REVIEW_PARSE_RETRIES) -> dict:
     """Call the model, parse strictly, and re-ask only on an unreadable response."""
     conversation = list(messages)

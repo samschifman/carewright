@@ -104,10 +104,21 @@ def collect_findings(
     bundle: dict | None,
     brief: dict | None,
     workflow_data: dict,
+    unavailable_artifacts: list[str] | None = None,
 ) -> list[dict]:
     """Return every finding for a run, sorted deterministically."""
     wd = workflow_data if isinstance(workflow_data, dict) else {}
     items: list[dict] = []
+    unavailable = set(unavailable_artifacts or [])
+
+    for artifact_name in unavailable_artifacts or []:
+        items.append(finding(
+            "blocking",
+            "pipeline",
+            "artifact-unavailable",
+            "A stored artifact for this run could not be read, so this run cannot be approved.",
+            subject={"artifact": artifact_name},
+        ))
 
     for key in _STEP_KEYS:
         step = wd.get(key)
@@ -160,7 +171,7 @@ def collect_findings(
                     "No guideline applies, but applicability could not be resolved "
                     "for every registered guideline.",
                 ))
-        else:
+        elif "care-plan-bundle" not in unavailable:
             items.append(finding(
                 "blocking",
                 "structure",

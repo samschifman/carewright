@@ -164,3 +164,88 @@ def test_no_action_approval_is_skipped_without_a_writer_call(context):
     assert response.json()['delivery_status'] == 'skipped'
     assert response.json()['reason'] == 'no-action'
     writer.assert_not_called()
+
+
+def _mismatched_approval_record():
+    return {
+        'issuer': 'https://ehr.example/fhir/R4/',
+        'sessionSubject': 'ehr-patient-7',
+        'destination': {
+            'issuer': 'https://other.example/fhir/R4/',
+            'patientId': 'ehr-patient-7',
+            'mode': 'standalone',
+            'patientIdentifierHashes': [],
+        },
+    }
+
+
+def _node_state(record):
+    from acp_writer.services.reviewer import default_reviewer
+
+    return {
+        'fhir_bundle': copy.deepcopy(BUNDLE),
+        'careplan_id': 'workflow-9',
+        'approved': True,
+        'patient_reference': 'Patient/synthetic',
+        'issuer': '',
+        'reviewer': default_reviewer(),
+        'approval_record': record,
+    }
+
+
+def _publisher(tmp_path, monkeypatch):
+    from acp_writer.services.automation_publisher import AutomationPublisher
+    from acp_writer.services.job_store import JobStore
+
+    publisher = AutomationPublisher(
+        JobStore(directory=tmp_path),
+        fhir_url='http://fhir/fhir/R4',
+        automation_url='',
+        automation_token='',
+    )
+    monkeypatch.setattr(
+        'acp_writer.services.automation_publisher.get_publisher', lambda: publisher,
+    )
+    return publisher
+
+
+def test_a_refused_destination_persists_no_job_or_plan(tmp_path, monkeypatch):
+    import acp_writer.nodes.fhir_server_writer as node
+    from fastapi import HTTPException
+
+    publisher = _publisher(tmp_path, monkeypatch)
+    monkeypatch.setattr(node, '_get_auth_headers', lambda: {})
+
+    def _refuse(*_args, **_kwargs):
+        raise HTTPException(409, detail={'error': 'destination-mismatch'})
+
+    monkeypatch.setattr(node, 'check_destination', _refuse)
+    node._care_plans.clear()
+
+    with pytest.raises(HTTPException):
+        node.fhir_server_writer(_node_state(_mismatched_approval_record()))
+
+    assert publisher.store.list() == []
+    assert node._care_plans == {}
+
+
+def test_an_unreachable_destination_is_persisted_for_startup_retry(tmp_path, monkeypatch):
+    import acp_writer.nodes.fhir_server_writer as node
+    from acp_writer.services.write_verification import DestinationUnreachable
+
+    publisher = _publisher(tmp_path, monkeypatch)
+    monkeypatch.setattr(node, '_get_auth_headers', lambda: {})
+
+    def _unreachable(*_args, **_kwargs):
+        raise DestinationUnreachable('ehr-unreachable')
+
+    monkeypatch.setattr(node, 'check_destination', _unreachable)
+    node._care_plans.clear()
+
+    result = node.fhir_server_writer(_node_state(_mismatched_approval_record()))
+
+    jobs = publisher.store.list()
+    assert len(jobs) == 1
+    assert jobs[0]['state'] == 'approving'
+    assert result['delivery_error'] == 'ehr-unreachable'
+    assert node._care_plans['workflow-9']['status'] == 'approved-undelivered'

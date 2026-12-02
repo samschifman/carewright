@@ -198,7 +198,17 @@ class TestComposerFeedbackLoop:
 
         brief = result["planning_brief"]
         assert brief["automated_review"]["citation_gaps"] == [
-            {"kind": "goal", "id": 0, "reason": "unknown-recommendation"},
+            {"kind": "goal", "id": "g0", "reason": "unknown-recommendation"},
             {"kind": "activity", "id": brief["activities"][0]["id"],
              "reason": "unknown-recommendation"},
         ]
+
+
+def test_a_goal_without_an_id_uses_the_card_synthetic_id():
+    brief = _brief(goals=[{"description": "g", "source_cpg": "CPG-A"}])
+    assert citation_gaps(brief, RECOMMENDATIONS, APPLIED) == [
+        {"kind": "goal", "id": "g0", "reason": "no-citation"},
+    ]
+    assert check_citations(brief, RECOMMENDATIONS, APPLIED) == [
+        "goals[0].source_recommendation_id: no-citation",
+    ]

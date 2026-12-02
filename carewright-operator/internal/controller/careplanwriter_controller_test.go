@@ -69,7 +69,7 @@ var _ = Describe("CarePlanWriter Controller", func() {
 				ServiceTokens:   &appsv1alpha1.ProviderSourceSpec{Type: "carewright-service-tokens", SecretRef: corev1.LocalObjectReference{Name: "service-tokens"}},
 				SessionSigning:  &appsv1alpha1.SecretSourceSpec{SecretRef: corev1.LocalObjectReference{Name: "session-key"}},
 				ApprovalSigning: &appsv1alpha1.ProviderSourceSpec{Type: "carewright-approval-signing", SecretRef: corev1.LocalObjectReference{Name: "signing-key"}},
-				Smart:           &appsv1alpha1.SmartClientSpec{Credentials: &appsv1alpha1.SecretSourceSpec{SecretRef: corev1.LocalObjectReference{Name: "smart-client"}}, IssAllowlist: []string{"https://ehr.test/fhir/R4/"}, PublicOrigin: "https://writer.test", RedirectURI: "https://writer.test/api/v1/launch/callback"},
+				Smart:           &appsv1alpha1.SmartClientSpec{Credentials: &appsv1alpha1.SecretSourceSpec{SecretRef: corev1.LocalObjectReference{Name: "smart-client"}}, IssAllowlist: []string{"https://ehr.test/fhir/R4/"}, WriteTargetIssuers: []string{"https://ehr.test/fhir/R4/"}, PublicOrigin: "https://writer.test", RedirectURI: "https://writer.test/api/v1/launch/callback"},
 
 				Sandbox:       appsv1alpha1.PipelineSandboxSpec{Gateway: appsv1alpha1.SandboxGatewaySpec{Endpoint: "https://openshell.test"}, ApprovalMode: "auto"},
 				ArtifactStore: &appsv1alpha1.ArtifactStoreSpec{URL: "http://minio.test:9000", ArtifactBucket: "artifacts", PHIBucket: "phi", Credentials: &appsv1alpha1.ProviderSourceSpec{Type: "carewright-minio", SecretRef: corev1.LocalObjectReference{Name: "artifact-secret"}}},
@@ -201,6 +201,7 @@ var _ = Describe("CarePlanWriter Controller", func() {
 		Expect(fhir.Spec.Providers).To(ConsistOf(artifactProvider, "fhir-provider", serviceProvider, signingProvider))
 		Expect(fhir.Spec.Env).To(HaveKeyWithValue("FHIR_SERVER_URL", "https://fhir.test/R4"))
 		Expect(fhir.Spec.Env).To(HaveKeyWithValue("ACP_REVIEWER_DISPLAY", "Clinician"))
+		Expect(fhir.Spec.Env).To(HaveKeyWithValue("ACP_WRITE_TARGET_ISSUERS", "https://ehr.test/fhir/R4/"))
 		Expect(fhir.Spec.NetworkAccess).To(ContainElement(appsv1alpha1.SandboxNetworkAccessSpec{
 			Name: "fhir-target", Host: "fhir.test", Port: 443, Protocol: "rest",
 		}))
@@ -216,6 +217,7 @@ var _ = Describe("CarePlanWriter Controller", func() {
 		Expect(updated.Status.ObservedGeneration).To(Equal(updated.Generation))
 		Expect(meta.IsStatusConditionTrue(updated.Status.Conditions, "Accepted")).To(BeTrue())
 		Expect(meta.IsStatusConditionTrue(updated.Status.Conditions, readyCondition)).To(BeFalse())
+		Expect(meta.IsStatusConditionTrue(updated.Status.Conditions, "WriteTargetConfigured")).To(BeTrue())
 
 		for index := range requests.Items {
 			request := &requests.Items[index]
@@ -259,6 +261,7 @@ var _ = Describe("CarePlanWriter Controller", func() {
 			Expect(bffEnv).To(ContainElement(corev1.EnvVar{Name: key, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: secret}, Key: key}}}))
 		}
 		Expect(bffEnv).To(ContainElement(corev1.EnvVar{Name: "SMART_ISS_ALLOWLIST", Value: "https://ehr.test/fhir/R4/"}))
+		Expect(bffEnv).To(ContainElement(corev1.EnvVar{Name: "ACP_WRITE_TARGET_ISSUERS", Value: "https://ehr.test/fhir/R4/"}))
 		entries, _, _ := unstructured.NestedSlice(workflow.Object, "spec", "podTemplate", "container", "env")
 		Expect(entries).To(ContainElement(map[string]interface{}{"name": "SERVICE_TOKEN_ACP_FHIR_SERVER", "valueFrom": map[string]interface{}{"secretKeyRef": map[string]interface{}{"name": "service-tokens", "key": "SERVICE_TOKEN_ACP_FHIR_SERVER"}}}))
 

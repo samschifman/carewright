@@ -6,6 +6,7 @@ import json
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from acp_writer.services import bff
 from cpg_contracts.approvals import canonical_json
@@ -63,6 +64,7 @@ class Downstream:
         self.guidelines = {}
         self.recommendations = {}
         self.templates = {}
+        self.template_latest = {}
         self.fail_names = set()
 
     def restart(self):
@@ -70,6 +72,7 @@ class Downstream:
         self.guidelines.clear()
         self.recommendations.clear()
         self.templates.clear()
+        self.template_latest.clear()
 
     def post(self, url, **kwargs):
         if url.endswith("/api/v1/decisions/models"):
@@ -104,6 +107,7 @@ class Downstream:
         if url.endswith("/api/v1/automation/templates"):
             summary = kwargs["json"]["summary"]
             self.templates[(summary["id"], summary["version"])] = summary
+            self.template_latest[summary["id"]] = summary["version"]
             return Response(summary)
         raise AssertionError(url)
 
@@ -117,7 +121,7 @@ class Downstream:
         if url.endswith("/api/v1/automation/templates"):
             return Response([
                 {"summary": {"id": i, "version": v}}
-                for i, v in self.templates
+                for i, v in self.template_latest.items()
             ])
         raise AssertionError(url)
 
@@ -220,7 +224,7 @@ def test_run_is_admitted_after_a_retry_clears_the_failure(wired, monkeypatch):
     assert bff._library_ready()[0] is False
 
     downstream.fail_names.clear()
-    assert bff._registration_retry_round(19) is True
+    assert bff._registration_retry_round() == "reloaded"
 
     assert bff._library_ready()[0] is True
     result = asyncio.run(bff._create_patient_run({}, "patient-1"))
@@ -244,12 +248,12 @@ def test_listing_fails_twice_then_succeeds(wired):
     store, downstream = wired
     store.list_failures = 2
 
-    assert bff._registration_retry_round(19) is True
-    assert bff._registration_retry_round(18) is True
+    assert bff._registration_retry_round() == "reloaded"
+    assert bff._registration_retry_round() == "reloaded"
     assert bff._inventory_listed is False
     assert downstream.models == {}
 
-    assert bff._registration_retry_round(17) is True
+    assert bff._registration_retry_round() == "reloaded"
     assert bff._inventory_listed is True
     assert set(downstream.models) == {"a", "b"}
     assert bff._library_ready()[0] is True
@@ -267,7 +271,7 @@ def test_a_restarted_downstream_is_not_ready_and_is_reregistered(wired):
     assert ready is False
     assert any(f["code"] == "missing-downstream" for f in failures)
 
-    assert bff._registration_retry_round(19) is True
+    assert bff._registration_retry_round() == "reloaded"
     assert bff._library_ready()[0] is True
 
 
@@ -281,7 +285,7 @@ def test_a_stale_model_is_not_ready_and_is_reregistered(wired):
 
     assert ready is False
     assert any(f["code"] == "stale-downstream" for f in failures)
-    assert bff._registration_retry_round(19) is True
+    assert bff._registration_retry_round() == "reloaded"
     assert bff._library_ready()[0] is True
 
 
@@ -302,6 +306,7 @@ def test_a_missing_template_is_not_ready(wired):
     store, downstream = wired
     bff._reload_cpg_artifacts()
     downstream.templates.clear()
+    downstream.template_latest.clear()
     bff._ready_cache["at"] = 0.0
 
     ready, failures = bff._library_ready()
@@ -328,3 +333,326 @@ def test_notification_failure_code_appears_in_the_body(wired):
     assert body["status"] == "partial"
     assert body["errors"] == [{"kind": "dmn", "name": "a", "code": "503"}]
     assert body["registered"] == 0
+
+
+# --- F1: only the latest template version is reconciled -----------------------
+
+def test_multiple_template_versions_are_ready_and_latest_wins(wired):
+    store, downstream = wired
+    store.objects["published/CPG-A/bpmn/t/222222222222.template.json"] = json.dumps(
+        {"summary": {"id": "t", "version": "222222222222"}})
+    store.objects["published/CPG-A/bpmn/t/latest.json"] = json.dumps({"version": "222222222222"})
+
+    bff._reload_cpg_artifacts()
+
+    assert bff._library_ready()[0] is True
+    # Older versions stay registered so pinned lookups keep working, ...
+    assert ("t", "111111111111") in downstream.templates
+    assert ("t", "222222222222") in downstream.templates
+    # ... but only the latest version is tracked and required downstream.
+    assert bff._inventory["CPG-A"]["templates"]["t"]["version"] == "222222222222"
+    assert downstream.template_latest["t"] == "222222222222"
+
+
+def test_stale_template_version_is_not_ready(wired):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    downstream.template_latest["t"] = "999999999999"
+    bff._ready_cache["at"] = 0.0
+
+    ready, failures = bff._library_ready()
+
+    assert ready is False
+    assert any(f["kind"] == "bpmn" and f["code"] == "stale-downstream" for f in failures)
+
+
+# --- F2: re-delivery replaces the inventory entry instead of appending -------
+
+def test_redelivery_with_changed_dmn_stays_ready(wired):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    assert bff._library_ready()[0] is True
+    store.objects["published/CPG-A/dmn/a.dmn"] = b'<definitions id="a" name="A" v="2"/>'
+    TestClient(bff.app).post("/api/v1/notifications/artifacts-available", json={
+        "cpg_id": "CPG-A", "artifacts": [{
+            "type": "dmn", "ref": "cpg-artifacts:published/CPG-A/dmn/a.dmn",
+            "name": "a", "model_id": "a"}]})
+    bff._ready_cache["at"] = 0.0
+    assert bff._library_ready()[0] is True
+
+
+def test_redelivery_with_renamed_dmn_file_keeps_one_entry(wired):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    store.objects.pop("published/CPG-A/dmn/a.dmn")
+    store.objects["published/CPG-A/dmn/renamed.dmn"] = b'<definitions id="a" name="A"/>'
+    TestClient(bff.app).post("/api/v1/notifications/artifacts-available", json={
+        "cpg_id": "CPG-A", "artifacts": [{
+            "type": "dmn", "ref": "cpg-artifacts:published/CPG-A/dmn/renamed.dmn",
+            "name": "renamed", "model_id": "a"}]})
+    bff._ready_cache["at"] = 0.0
+    assert bff._library_ready()[0] is True
+    assert sorted(bff._inventory["CPG-A"]["models"]) == ["a", "b"]
+
+
+# --- F3: one key scheme; reload clears stale failures ------------------------
+
+def test_failed_notification_under_display_name_clears_on_reload(wired):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    downstream.fail_names.add(b'<definitions id="a" name="A"/>')
+    TestClient(bff.app).post("/api/v1/notifications/artifacts-available", json={
+        "cpg_id": "CPG-A", "artifacts": [{
+            "type": "dmn", "ref": "cpg-artifacts:published/CPG-A/dmn/a.dmn",
+            "name": "Model A Display"}]})
+    downstream.fail_names.clear()
+    bff._reload_cpg_artifacts()
+    assert bff._library_ready()[0] is True
+
+
+def test_invalid_ref_notification_does_not_block_runs(wired):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    response = TestClient(bff.app).post("/api/v1/notifications/artifacts-available", json={
+        "cpg_id": "CPG-A", "artifacts": [{
+            "type": "dmn", "ref": "cpg-artifacts:uploads/x.dmn", "name": "x"}]})
+    assert response.json()["errors"][0]["code"] == "invalid-ref"
+    assert bff._library_ready()[0] is True
+
+
+# --- F4: the retry loop is a supervisor that never gives up while failing ----
+
+def test_supervision_round_detects_drift_and_reports_ready(wired):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    assert bff._registration_retry_round() == "ready"
+
+    downstream.restart()
+    bff._ready_cache["at"] = 0.0
+    assert bff._registration_retry_round() == "reloaded"
+    assert bff._library_ready()[0] is True
+
+
+def test_registration_retry_loop_backs_off_and_alerts_once(monkeypatch):
+    outcomes = iter(["reloaded"] * 25 + ["ready", "disabled"])
+    sleeps = []
+
+    monkeypatch.setattr(bff, "_artifacts_store", object())
+    monkeypatch.setattr(bff, "_registration_retry_round", lambda: next(outcomes))
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    async def run_round(fn, *args, **kwargs):
+        return fn()
+
+    alerts = []
+    monkeypatch.setattr(bff.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(bff.asyncio, "to_thread", run_round)
+    monkeypatch.setattr(bff.logger, "error", lambda *a, **k: alerts.append(a))
+
+    asyncio.run(bff._registration_retry_loop())
+
+    assert sleeps[0] == bff.REGISTRATION_RETRY_INTERVAL
+    assert max(sleeps) == bff.REGISTRATION_RETRY_MAX_INTERVAL
+    assert sleeps[-1] == bff.REGISTRATION_RETRY_INTERVAL
+    assert len(alerts) == 1
+
+
+# --- Readiness never waits behind registration --------------------------------
+
+def _hold_inventory_lock():
+    """Hold the inventory lock from another thread until the returned event is set."""
+    import threading
+
+    held = threading.Event()
+    release = threading.Event()
+
+    def holder():
+        with bff._inventory_lock:
+            held.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=holder, daemon=True)
+    thread.start()
+    assert held.wait(5)
+    return release, thread
+
+
+def test_readiness_does_not_wait_for_a_busy_registration(wired, monkeypatch):
+    import time as _time
+
+    bff._reload_cpg_artifacts()
+    monkeypatch.setattr(bff, "READY_LOCK_TIMEOUT_SECONDS", 0.05)
+    release, thread = _hold_inventory_lock()
+    try:
+        started = _time.monotonic()
+        ready, failures = bff._library_ready()
+        elapsed = _time.monotonic() - started
+    finally:
+        release.set()
+        thread.join(5)
+
+    assert ready is False
+    assert failures == [bff._registration_busy()]
+    assert elapsed < 1.0
+
+
+def test_downstream_comparison_runs_outside_the_inventory_lock(wired, monkeypatch):
+    import threading
+
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    lock_free_during_get = []
+    real_get = downstream.get
+
+    def probe(result):
+        # Another thread (a notification, say) tries to take the lock while the
+        # downstream call is in flight.
+        acquired = bff._inventory_lock.acquire(timeout=0.5)
+        if acquired:
+            bff._inventory_lock.release()
+        result.append(acquired)
+
+    def probing_get(url, **kwargs):
+        result = []
+        thread = threading.Thread(target=probe, args=(result,))
+        thread.start()
+        thread.join(5)
+        lock_free_during_get.append(result == [True])
+        return real_get(url, **kwargs)
+
+    monkeypatch.setattr(bff.http_requests, "get", probing_get)
+    bff._ready_cache["at"] = 0.0
+
+    assert bff._library_ready()[0] is True
+    assert lock_free_during_get and all(lock_free_during_get)
+
+
+def test_readiness_is_not_cached_when_state_changes_during_the_comparison(wired, monkeypatch):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    real_get = downstream.get
+    changed = []
+
+    def changing_get(url, **kwargs):
+        if not changed:
+            changed.append(True)
+            bff._invalidate_ready_cache()   # what a concurrent registration does
+        return real_get(url, **kwargs)
+
+    monkeypatch.setattr(bff.http_requests, "get", changing_get)
+    bff._ready_cache["at"] = 0.0
+
+    ready, failures = bff._library_ready()
+
+    assert ready is False
+    assert failures == [bff._registration_busy()]
+    assert bff._ready_cache["ready"] is False
+    # The next check, with nothing changing, is ready and cached.
+    assert bff._library_ready()[0] is True
+    assert bff._ready_cache["ready"] is True
+
+
+def test_supervision_round_waits_for_a_busy_registration_without_reloading(wired, monkeypatch):
+    bff._reload_cpg_artifacts()
+    reloads = []
+    monkeypatch.setattr(bff, "_library_ready", lambda: (False, [bff._registration_busy()]))
+    monkeypatch.setattr(bff, "_reload_cpg_artifacts", lambda: reloads.append(True))
+
+    assert bff._registration_retry_round() == "busy"
+    assert reloads == []
+
+
+def test_busy_rounds_do_not_grow_the_backoff(monkeypatch):
+    outcomes = iter(["reloaded", "busy", "busy", "disabled"])
+    sleeps = []
+
+    monkeypatch.setattr(bff, "_artifacts_store", object())
+    monkeypatch.setattr(bff, "_registration_retry_round", lambda: next(outcomes))
+
+    async def fake_sleep(delay):
+        sleeps.append(delay)
+
+    async def run_round(fn, *args, **kwargs):
+        return fn()
+
+    monkeypatch.setattr(bff.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(bff.asyncio, "to_thread", run_round)
+
+    asyncio.run(bff._registration_retry_loop())
+
+    first_backoff = bff.REGISTRATION_RETRY_INTERVAL * 2
+    assert sleeps == [bff.REGISTRATION_RETRY_INTERVAL, first_backoff, first_backoff, first_backoff]
+
+
+# --- Drift found on a snapshot is recorded without waiting --------------------
+
+def test_drift_is_recorded_when_nothing_else_is_registering(wired):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    downstream.restart()
+    bff._ready_cache["at"] = 0.0
+
+    ready, failures = bff._library_ready()
+
+    assert ready is False
+    assert all(set(f) == {"cpgId", "kind", "name", "code"} for f in failures)
+    recorded = bff._failed_registrations()
+    assert recorded and all(f["code"] == "missing-downstream" for f in recorded)
+
+
+def test_drift_is_reported_without_waiting_for_a_busy_registration(wired, monkeypatch):
+    import time as _time
+
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    downstream.restart()
+    bff._ready_cache["at"] = 0.0
+    monkeypatch.setattr(bff, "READY_LOCK_TIMEOUT_SECONDS", 0.05)
+    real_get = downstream.get
+    holders = []
+
+    def get_while_a_reload_starts(url, **kwargs):
+        if not holders:
+            holders.append(_hold_inventory_lock())  # registration takes the lock mid-check
+        return real_get(url, **kwargs)
+
+    monkeypatch.setattr(bff.http_requests, "get", get_while_a_reload_starts)
+    try:
+        started = _time.monotonic()
+        ready, failures = bff._library_ready()
+        elapsed = _time.monotonic() - started
+    finally:
+        for release, thread in holders:
+            release.set()
+            thread.join(5)
+
+    assert ready is False
+    assert any(f["code"] == "missing-downstream" for f in failures)
+    assert elapsed < 1.0
+    # Registration held the lock, so the drift was reported but not recorded.
+    assert bff._failed_registrations() == []
+
+
+def test_drift_from_a_superseded_snapshot_is_not_recorded(wired, monkeypatch):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    downstream.restart()
+    bff._ready_cache["at"] = 0.0
+    real_get = downstream.get
+    changed = []
+
+    def changing_get(url, **kwargs):
+        if not changed:
+            changed.append(True)
+            bff._invalidate_ready_cache()   # a registration lands mid-check
+        return real_get(url, **kwargs)
+
+    monkeypatch.setattr(bff.http_requests, "get", changing_get)
+
+    ready, failures = bff._library_ready()
+
+    assert ready is False
+    assert failures
+    assert bff._failed_registrations() == []

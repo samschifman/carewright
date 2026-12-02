@@ -36,7 +36,7 @@ func secretEnvironment(source *appsv1alpha1.ProviderSourceSpec, keys ...string) 
 }
 
 func secretKeyEnvironment(secret corev1.LocalObjectReference, keys ...string) []corev1.EnvVar {
-	entries := []corev1.EnvVar{}
+	entries := make([]corev1.EnvVar, 0, len(keys))
 	for _, key := range keys {
 		entries = append(entries, corev1.EnvVar{Name: key, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: secret, Key: key}}})
 	}
@@ -63,6 +63,9 @@ func browserSecurityEnvironment(owner client.Object) []corev1.EnvVar {
 				origin = smart.PublicOrigin
 			}
 			values["SMART_ISS_ALLOWLIST"] = strings.Join(smart.IssAllowlist, ",")
+			if len(smart.WriteTargetIssuers) > 0 {
+				values["ACP_WRITE_TARGET_ISSUERS"] = strings.Join(smart.WriteTargetIssuers, ",")
+			}
 			if smart.RedirectURI != "" {
 				values["SMART_REDIRECT_URI"] = smart.RedirectURI
 			}

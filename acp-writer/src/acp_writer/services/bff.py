@@ -1397,6 +1397,9 @@ async def _on_shutdown():
 
 
 # SMART authorization stays server-side; the SPA receives only its session.
+LAUNCH_INTENT_REVIEW = 'review'
+
+
 def _issuer(value: str) -> str:
     return value.rstrip('/') + '/'
 
@@ -1433,8 +1436,17 @@ async def _smart_configuration(iss: str) -> dict:
 
 @app.get('/api/v1/launch')
 @trace_safe
-async def smart_launch(iss: str = '', launch: str = ''):
+async def smart_launch(iss: str = '', launch: str = '', intent: str = ''):
+    """Begin a SMART launch.
+
+    A launch normally starts a care plan run for the launched patient.
+    ``intent=review`` opens the writer for that patient without starting one,
+    so existing runs and plans can be reviewed. It goes through the same
+    authorization and yields the same patient-scoped session.
+    """
     _require_session_signing()
+    if intent not in ('', LAUNCH_INTENT_REVIEW):
+        raise HTTPException(400, detail={'error': 'launch-intent'})
     normalized = _issuer(iss)
     allowed = {_issuer(value.strip()) for value in SMART_ISS_ALLOWLIST.split(',') if value.strip()}
     if normalized not in allowed:
@@ -1445,7 +1457,8 @@ async def smart_launch(iss: str = '', launch: str = ''):
     nonce = secrets.token_urlsafe(32)
     try:
         state = _launch_states.issue({'iss': normalized, 'launch': launch, 'verifier': verifier,
-                                      'nonce_hash': token_hash(nonce), 'created': time.time()}, ttl_seconds=600)
+                                      'nonce_hash': token_hash(nonce), 'created': time.time(),
+                                      'review_only': intent == LAUNCH_INTENT_REVIEW}, ttl_seconds=600)
     except Exception:
         raise _sessions.unavailable() from None
     config = await _smart_configuration(normalized)
@@ -1497,17 +1510,37 @@ async def smart_callback(request: Request, code: str = '', state: str = '', erro
             return _launch_error(403, 'launch-failed')
     except Exception:
         return _launch_error(403, 'launch-failed')
-    try:
-        summary = await _http.get(
-            (SMART_FHIR_INTERNAL_BASE.rstrip('/') + '/' if SMART_FHIR_INTERNAL_BASE else iss) + f'Patient/{patient}/$summary',
-            headers={'Authorization': 'Bearer ' + access_token}, timeout=15,
-        )
-        summary.raise_for_status()
-        bundle = summary.json()
-        if bundle.get('resourceType') != 'Bundle' or _patient_id(bundle) != patient:
+    # Either way the user's own token must be able to read the patient, so the
+    # EHR's access rules decide who gets a session. A launch that starts a run
+    # reads the summary it needs; a review-only launch starts no run, so it
+    # reads the patient's identity and nothing else.
+    review_only = pending.get('review_only') is True
+    fhir_base = SMART_FHIR_INTERNAL_BASE.rstrip('/') + '/' if SMART_FHIR_INTERNAL_BASE else iss
+    bundle = None
+    if review_only:
+        try:
+            record = await _http.get(
+                fhir_base + f'Patient/{patient}', params={'_elements': 'id'},
+                headers={'Authorization': 'Bearer ' + access_token}, timeout=15,
+            )
+            record.raise_for_status()
+            identity = record.json()
+            if identity.get('resourceType') != 'Patient' or identity.get('id') != patient:
+                return _launch_error(403, 'launch-failed')
+        except Exception:
+            return _launch_error(403, 'launch-failed')
+    else:
+        try:
+            summary = await _http.get(
+                fhir_base + f'Patient/{patient}/$summary',
+                headers={'Authorization': 'Bearer ' + access_token}, timeout=15,
+            )
+            summary.raise_for_status()
+            bundle = summary.json()
+            if bundle.get('resourceType') != 'Bundle' or _patient_id(bundle) != patient:
+                return _launch_error(502, 'ips-unavailable')
+        except Exception:
             return _launch_error(502, 'ips-unavailable')
-    except Exception:
-        return _launch_error(502, 'ips-unavailable')
     # An ID-token hint is display/audit context only; never an authorization or
     # named-clinician Provenance claim. Patient scope comes from the token response.
     hint = None
@@ -1519,11 +1552,11 @@ async def smart_callback(request: Request, code: str = '', state: str = '', erro
         pass
     del access_token, tokens
     try:
-        run = await _create_patient_run(bundle, patient, iss)
-        session, raw_id = _sessions.create('patient', patient, [run['runId']], meta={'iss': iss, 'fhirUser': hint})
+        run_ids = [] if review_only else [(await _create_patient_run(bundle, patient, iss))['runId']]
+        session, raw_id = _sessions.create('patient', patient, run_ids, meta={'iss': iss, 'fhirUser': hint})
     except Exception:
         return _launch_error(503, 'session-store-unavailable')
-    response = RedirectResponse(ACP_PUBLIC_ORIGIN + '/runs/' + run['runId'], status_code=302)
+    response = RedirectResponse(ACP_PUBLIC_ORIGIN + '/runs' + ('/' + run_ids[0] if run_ids else ''), status_code=302)
     _sessions.set_cookie(response, raw_id)
     response.delete_cookie('acp_launch', httponly=True, secure=SESSION_COOKIE_SECURE, samesite='lax', path='/')
     return response

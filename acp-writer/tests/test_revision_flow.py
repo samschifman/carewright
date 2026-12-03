@@ -173,7 +173,21 @@ REVISION_PAYLOAD = {
     "medication_codes": [],
     "allergy_codes": [],
     "dmn_results": [],
-    "recommendations": [],
+    # The retrieved recommendations the revision briefs cite (the workflow passes
+    # them to /compose on every round). Without them the C8 citation gate would
+    # (correctly) reject every cited item as unretrieved.
+    "recommendations": [
+        {"id": "htn-rec-001", "title": "T1", "content": "C1",
+         "recommendation_type": "treatment", "source_cpg": "SYN-HTN-2026-001"},
+        {"id": "htn-rec-003", "title": "T3", "content": "C3",
+         "recommendation_type": "lifestyle", "source_cpg": "SYN-HTN-2026-001"},
+        {"id": "dm2-rec-002", "title": "T2", "content": "C2",
+         "recommendation_type": "treatment", "source_cpg": "SYN-DM2-2026-001"},
+        {"id": "dm2-rec-003", "title": "T4", "content": "C4",
+         "recommendation_type": "monitoring", "source_cpg": "SYN-DM2-2026-001"},
+        {"id": "dm2-rec-004", "title": "T5", "content": "C5",
+         "recommendation_type": "lifestyle", "source_cpg": "SYN-DM2-2026-001"},
+    ],
     "applicable_cpgs": [{"cpg_id": "SYN-HTN-2026-001"}, {"cpg_id": "SYN-DM2-2026-001"}],
     "careplan_feedback": "resolve all conflicts according to suggestions",
     "careplan_review_history": [
@@ -280,8 +294,9 @@ def test_enforcement_retries_then_flags():
     assert "conf-diet0001" in brief["review_feedback"]
 
 
-def test_enforcement_retry_succeeds_without_flagging():
-    """F18c happy path: the retry applies the directives → resolved, no flag."""
+def test_enforcement_retry_escalates_the_unreviewed_draft():
+    """F18c: the retry applies the directives, but the new draft was never
+    reviewed, so the brief is flagged and the human gate sees why."""
     composer = ScriptedLLM(UNREVISED_BRIEF_JSON, REVISED_BRIEF_JSON)
     reviewer = ScriptedLLM(APPROVE)
     analyst = ScriptedLLM(ANALYST_STILL_DETECTED, ANALYST_RESOLVED)
@@ -290,7 +305,8 @@ def test_enforcement_retry_succeeds_without_flagging():
 
     assert len(composer.calls) == 2
     brief = result["planning_brief"]
-    assert brief.get("review_status") != "flagged"
+    assert brief.get("review_status") == "flagged"
+    assert brief["automated_review"] == {"status": "unverified", "reason": "recomposed-after-review"}
     assert all(c["status"] == "resolved" for c in brief["conflicts"])
 
 

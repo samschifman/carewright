@@ -30,4 +30,59 @@ describe("RunDetailPage", () => {
     );
     expect(screen.getByText("Achieve HbA1c < 7%")).toBeInTheDocument();
   });
+
+  it("shows blocking findings when the run awaits review without a care plan", async () => {
+    renderWithRouter(<RunDetailPage />, {
+      routePath: "/runs/:runId",
+      initialPath: "/runs/run-blocked",
+    });
+    expect(
+      await screen.findByText(/cannot be reviewed while it has blocking findings/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/this plan cannot be approved/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("RunDetailPage allergies", () => {
+  it("renders the recorded allergies with criticality and reactions", async () => {
+    renderWithRouter(<RunDetailPage />, {
+      routePath: "/runs/:runId",
+      initialPath: "/runs/run-review",
+    });
+    expect(await screen.findByText("Penicillin")).toBeInTheDocument();
+    expect(screen.getByText(/criticality: high/)).toBeInTheDocument();
+    expect(screen.getByText(/reactions: Anaphylaxis/)).toBeInTheDocument();
+  });
+
+  it("renders the safety review block with the assessment and rationale", async () => {
+    renderWithRouter(<RunDetailPage />, {
+      routePath: "/runs/:runId",
+      initialPath: "/runs/run-review",
+    });
+    expect(await screen.findByText("Safety review")).toBeInTheDocument();
+    expect(screen.getByText(/Penicillin — conflict: Overlaps an activity/)).toBeInTheDocument();
+  });
+
+  it("says when no allergies were recorded", async () => {
+    renderWithRouter(<RunDetailPage />, {
+      routePath: "/runs/:runId",
+      initialPath: "/runs/run-no-allergies",
+    });
+    expect(
+      await screen.findByText("No allergies recorded in the patient summary."),
+    ).toBeInTheDocument();
+  });
+
+  it("says when allergy information was not available", async () => {
+    renderWithRouter(<RunDetailPage />, {
+      routePath: "/runs/:runId",
+      initialPath: "/runs/run-allergies-unavailable",
+    });
+    expect(
+      await screen.findByText(
+        "Allergy information was not available in the patient summary.",
+      ),
+    ).toBeInTheDocument();
+  });
 });

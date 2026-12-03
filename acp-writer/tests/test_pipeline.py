@@ -75,6 +75,7 @@ class TestPipelineStructure:
             "brief_reviewer",
             "automation_synthesizer",
             "conflict_analyst",
+            "brief_finalizer",
             "fhir_bundle_generator",
             "terminology_validator",
             "fhir_syntax_validator",
@@ -83,17 +84,18 @@ class TestPipelineStructure:
         }
         assert expected == node_names
 
-    def test_thirteen_nodes(self):
+    def test_fourteen_nodes(self):
         graph = build_pipeline()
-        assert len(graph.nodes) == 13
+        assert len(graph.nodes) == 14
 
     def test_conflict_analyst_wiring(self):
-        """brief_reviewer → automation_synthesizer → conflict_analyst → fhir_bundle_generator; the FHIR
-        loop must not pass back through the analyst."""
+        """brief_reviewer → automation_synthesizer → conflict_analyst → brief_finalizer →
+        fhir_bundle_generator; the FHIR loop must not pass back through the analyst."""
         graph = build_pipeline()
         edges = set(graph.edges)
         assert ("automation_synthesizer", "conflict_analyst") in edges
-        assert ("conflict_analyst", "fhir_bundle_generator") in edges
+        assert ("conflict_analyst", "brief_finalizer") in edges
+        assert ("brief_finalizer", "fhir_bundle_generator") in edges
         # The FHIR review loop returns to the generator, never the analyst.
         assert ("fhir_semantic_reviewer", "conflict_analyst") not in edges
 

@@ -131,7 +131,10 @@ paths:
               schema: { $ref: '#/components/schemas/RunDetail' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Run is not currently awaiting this gate
+          description: >
+            Run is not currently awaiting this gate (`approval-stale`), the artifact has a
+            blocking finding (`artifact-invalid`), or an advisory finding was not
+            acknowledged (`findings-unacknowledged`).
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
 
   /careplans:
@@ -375,6 +378,20 @@ components:
             - { $ref: '#/components/schemas/ReviewAction' }
             - { type: 'null' }
         careplanId: { type: string }
+        reviewFindings:
+          type: array
+          description: Server-computed findings shown at the review gate. A browser-supplied list is never trusted.
+          items: { $ref: '#/components/schemas/ReviewFinding' }
+        guidelineSelection:
+          description: Which registered guidelines applied to this patient and why, and which did not.
+          $ref: '#/components/schemas/GuidelineSelection'
+        decisions:
+          type: array
+          description: >
+            Decision models evaluated for this run, with the value, source unit,
+            expected unit and unit status of each input. Values are patient data;
+            they are served only in the authenticated session.
+          items: { $ref: '#/components/schemas/DecisionSummary' }
         error: { $ref: '#/components/schemas/RunError' }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
@@ -384,6 +401,37 @@ components:
       properties:
         stepKey: { $ref: '#/components/schemas/StepKey' }
         message: { type: string }
+
+    DecisionSummary:
+      type: object
+      required: [modelId, status, inputs]
+      properties:
+        modelId: { type: string }
+        modelName: { type: string }
+        sourceCpg: { type: string }
+        status:
+          type: string
+          enum: [evaluated, failed]
+        inputs:
+          type: array
+          items: { $ref: '#/components/schemas/DecisionInput' }
+        outputs:
+          type: object
+          additionalProperties: true
+
+    DecisionInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        value: {}
+        sourceValue: {}
+        sourceUnit: { type: string, nullable: true }
+        expectedUnit: { type: string, nullable: true }
+        unitStatus:
+          type: string
+          nullable: true
+          enum: [not-declared, match, converted, unsupported, not-numeric, not-applicable, null]
 
     # ---- Patient / clinical view-models (BFF-shaped; UI never parses FHIR) ----
     PatientSummary:
@@ -396,7 +444,13 @@ components:
         patientReference: { type: string }
         conditions: { type: array, items: { $ref: '#/components/schemas/CodedItem' } }
         medications: { type: array, items: { $ref: '#/components/schemas/CodedItem' } }
-        allergies: { type: array, items: { $ref: '#/components/schemas/CodedItem' } }
+        allergies: { type: array, items: { $ref: '#/components/schemas/PatientAllergy' } }
+        allergyStatus:
+          type: string
+          enum: [recorded, none-recorded, unavailable]
+          description: >
+            Whether the patient summary carried allergy information at all.
+            "none-recorded" and "unavailable" are different facts.
         observations: { type: array, items: { $ref: '#/components/schemas/CodedItem' } }
 
     CodedItem:
@@ -406,6 +460,44 @@ components:
         display: { type: string }
         code: { type: string }
         system: { type: string }
+
+    PatientAllergy:
+      type: object
+      required: [display]
+      properties:
+        display: { type: string }
+        code: { type: string }
+        system: { type: string }
+        criticality: { type: string }
+        reactions: { type: array, items: { type: string } }
+
+    GuidelineSelection:
+      type: object
+      properties:
+        applied:
+          type: array
+          items: { $ref: '#/components/schemas/AppliedGuideline' }
+        notApplied:
+          type: array
+          items: { $ref: '#/components/schemas/NotAppliedGuideline' }
+
+    AppliedGuideline:
+      type: object
+      required: [cpgId]
+      properties:
+        cpgId: { type: string }
+        title: { type: string }
+        version: { type: string }
+        matchBasis: { type: string }
+        matchedCondition: { type: string }
+
+    NotAppliedGuideline:
+      type: object
+      required: [cpgId, reason]
+      properties:
+        cpgId: { type: string }
+        title: { type: string }
+        reason: { type: string }
 
     # ---- Care-plan items (goals / activities / conflicts) ----
     PlanGoal:
@@ -418,6 +510,14 @@ components:
         target: { type: string, description: "Formatted measurable target, e.g. HbA1c < 7 %" }
         sourceCpgId: { type: string }
         sourceRecommendationId: { type: string }
+        sourceRecommendationIds:
+          type: array
+          description: Every recommendation the item cites.
+          items: { type: string }
+        sourceGuideline: { $ref: '#/components/schemas/SourceGuideline' }
+        sourceRecommendations:
+          type: array
+          items: { $ref: '#/components/schemas/SourceRecommendation' }
 
     PlanActivity:
       type: object
@@ -434,10 +534,36 @@ components:
         sourceRecommendationId: { type: string }
         sourceCpg: { type: string, description: Source guideline the activity derives from. }
         clinicalRationale: { type: string, description: Why the activity was selected. }
+        sourceRecommendationIds:
+          type: array
+          description: Every recommendation the item cites.
+          items: { type: string }
+        sourceGuideline: { $ref: '#/components/schemas/SourceGuideline' }
+        sourceRecommendations:
+          type: array
+          items: { $ref: '#/components/schemas/SourceRecommendation' }
         automations:
           type: array
           description: Pinned per-activity automation definitions and their plan-specific bindings.
           items: { $ref: '#/components/schemas/ActivityAutomationView' }
+
+    SourceGuideline:
+      type: object
+      required: [cpgId]
+      properties:
+        cpgId: { type: string }
+        title: { type: string }
+        version: { type: string, description: Absent means the version was not recorded. }
+
+    SourceRecommendation:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        section: { type: string }
+        pages: { type: string, description: "Formatted page range, e.g. 'pp. 3-5'." }
+        text: { type: string, description: The recommendation's source text. }
 
     ActivityAutomationView:
       type: object
@@ -557,10 +683,29 @@ components:
             bundle's conflict Provenance resources; at the review gate they come
             from the planning brief.
           items: { $ref: '#/components/schemas/PlanConflict' }
+        safetyReview: { $ref: '#/components/schemas/SafetyReview' }
         fhirBundle:
           type: object
           description: Raw FHIR bundle for the JSON viewer only. UI does not parse this for display.
           additionalProperties: true
+
+    SafetyReview:
+      type: object
+      properties:
+        allergies:
+          type: array
+          items: { $ref: '#/components/schemas/AllergySafetyEntry' }
+
+    AllergySafetyEntry:
+      type: object
+      properties:
+        id: { type: string }
+        display: { type: string }
+        criticality: { type: string }
+        reactions: { type: array, items: { type: string } }
+        assessment: { type: string }
+        rationale: { type: string }
+        affectedActivityIds: { type: array, items: { type: string } }
 
     CarePlanSummary:
       type: object
@@ -594,6 +739,29 @@ components:
           type: string
           enum: [approving, pending, published, failed, withdrawn, unconfigured, not-applicable]
 
+    ReviewFinding:
+      type: object
+      required: [id, severity, source, code, message]
+      properties:
+        id:
+          type: string
+          description: First 16 hex characters of SHA-256 over canonical JSON of source, code and subject; stable across reloads.
+        severity:
+          type: string
+          enum: [blocking, advisory, info]
+        source:
+          type: string
+        code:
+          type: string
+        message:
+          type: string
+        subject:
+          type: object
+          additionalProperties: true
+        detail:
+          type: array
+          items: { type: string }
+
     # ---- Review submission ----
     ReviewAction:
       type: object
@@ -620,6 +788,13 @@ components:
           type: string
           pattern: ^[0-9a-f]{64}$
           description: SHA-256 of the reviewed artifact from RunDetail.
+        acknowledgedFindings:
+          type: array
+          description: >
+            Ids of every advisory RunDetail.reviewFindings entry the reviewer explicitly
+            accepted. An approve whose set differs from the current advisory set is refused
+            with 409 findings-unacknowledged. Ignored for request_changes.
+          items: { type: string }
 
     ReviewerRef:
       type: object
@@ -677,6 +852,23 @@ components:
                   title: { type: string }
                   version: { type: string, nullable: true }
                   issuingBody: { type: string, nullable: true }
+        artifactRegistration:
+          type: object
+          description: Whether every published guideline artifact is registered and current downstream.
+          properties:
+            complete: { type: boolean }
+            failures:
+              type: array
+              items: { $ref: '#/components/schemas/ArtifactRegistrationFailure' }
+
+    ArtifactRegistrationFailure:
+      type: object
+      required: [kind, name, code]
+      properties:
+        cpgId: { type: string, nullable: true }
+        kind: { type: string }
+        name: { type: string }
+        code: { type: string }
 
     Error:
       type: object

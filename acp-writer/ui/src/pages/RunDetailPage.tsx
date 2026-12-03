@@ -26,6 +26,7 @@ import type { CodedItem, RunDetail, ReviewAction } from "@app/api/models";
 import { ApiError, getRunDetail, submitReview } from "@app/services/api";
 import { toPipelineSteps } from "@app/pipeline/steps";
 import { ReviewPanel } from "@app/components/ReviewPanel";
+import { ReviewFindings } from "@app/components/ReviewFindings";
 
 export function RunDetailPage() {
   const { runId } = useParams<{ runId: string }>();
@@ -133,10 +134,25 @@ export function RunDetailPage() {
               reviewIteration={run.reviewIteration}
               artifactRevision={run.artifactRevision}
               previousFeedback={run.previousFeedback}
+              findings={run.reviewFindings ?? []}
+              guidelineSelection={run.guidelineSelection}
+              safetyReview={run.carePlan?.safetyReview}
+              decisions={run.decisions ?? []}
               onSubmit={handleReview}
             />
           </FlexItem>
         )}
+        {run.awaitingReview === "careplan" && !run.carePlan &&
+          (run.reviewFindings ?? []).some((item) => item.severity === "blocking") && (
+            <FlexItem>
+              <Card>
+                <CardBody>
+                  <p>This run cannot be reviewed while it has blocking findings. It can only be cancelled.</p>
+                  <ReviewFindings findings={run.reviewFindings ?? []} acknowledged={[]} />
+                </CardBody>
+              </Card>
+            </FlexItem>
+          )}
         {run.status === "failed" && (
           <FlexItem>
             <p style={{ color: "var(--pf-t--global--color--status--danger--default)" }}>
@@ -205,11 +221,58 @@ function PatientSummarySection({ patient }: { patient: NonNullable<RunDetail["pa
             </StackItem>
             <CodedItemList title="Conditions" items={patient.conditions ?? []} />
             <CodedItemList title="Medications" items={patient.medications ?? []} />
-            <CodedItemList title="Allergies" items={patient.allergies ?? []} />
+            <AllergyList patient={patient} />
             <CodedItemList title="Observations" items={patient.observations ?? []} />
           </Stack>
         </CardBody>
       </Card>
     </ExpandableSection>
+  );
+}
+
+function AllergyList({ patient }: { patient: NonNullable<RunDetail["patient"]> }) {
+  const allergies = patient.allergies ?? [];
+  if (!allergies.length) {
+    if (patient.allergyStatus === "unavailable") {
+      return (
+        <StackItem>
+          <strong>Allergies</strong>
+          <p>Allergy information was not available in the patient summary.</p>
+        </StackItem>
+      );
+    }
+    return (
+      <StackItem>
+        <strong>Allergies</strong>
+        <p>No allergies recorded in the patient summary.</p>
+      </StackItem>
+    );
+  }
+  return (
+    <StackItem>
+      <strong>Allergies</strong>
+      <DataList aria-label="Allergies" isCompact>
+        {allergies.map((item, i) => {
+          const details = [
+            item.criticality ? `criticality: ${item.criticality}` : null,
+            item.reactions?.length ? `reactions: ${item.reactions.join(", ")}` : null,
+          ].filter(Boolean);
+          return (
+            <DataListItem key={i}>
+              <DataListItemRow>
+                <DataListItemCells
+                  dataListCells={[
+                    <DataListCell key="display">{item.display}</DataListCell>,
+                    details.length ? (
+                      <DataListCell key="details">{details.join("; ")}</DataListCell>
+                    ) : null,
+                  ].filter(Boolean)}
+                />
+              </DataListItemRow>
+            </DataListItem>
+          );
+        })}
+      </DataList>
+    </StackItem>
   );
 }

@@ -203,7 +203,6 @@ services:
       # - LLM_MODEL_CARD_URL=
       # Default human verifier recorded on approve (request payload may override).
       - ACP_REVIEWER_DISPLAY=Demo Clinician
-      - ACP_REVIEWER_REFERENCE=Practitioner/demo-clinician
       # - ACP_REVIEWER_ID_SYSTEM=http://hl7.org/fhir/sid/us-npi
       # - ACP_REVIEWER_ID_VALUE=
     env_file:

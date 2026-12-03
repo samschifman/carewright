@@ -56,7 +56,10 @@ def _sample_bundle() -> dict:
         ],
         review_status=ReviewStatus.APPROVED,
     )
-    return build_fhir_bundle(brief)
+    return build_fhir_bundle(brief, patient_demographics={
+        "id": "patient-1",
+        "identifiers": [{"system": "http://hospital.example/mrn", "value": "MRN-1"}],
+    })
 
 
 def _bundle_with_conflict() -> dict:
@@ -92,7 +95,10 @@ def _bundle_with_conflict() -> dict:
         ],
         review_status=ReviewStatus.APPROVED,
     )
-    return build_fhir_bundle(brief)
+    return build_fhir_bundle(brief, patient_demographics={
+        "id": "patient-1",
+        "identifiers": [{"system": "http://hospital.example/mrn", "value": "MRN-1"}],
+    })
 
 
 @pytest.fixture(autouse=True)
@@ -154,7 +160,7 @@ class TestFHIRServerWriter:
         assert result["delivery_status"] == "stored_locally"
         assert result["server_status_code"] == 201
         assert result["server_ids"] == {}
-        assert "valid JSON" in result["error"]
+        assert result["delivery_error"] == "ehr-response-unreadable"
 
     def test_auth_failure_preserves_http_status_without_response_text(self, monkeypatch):
         monkeypatch.setattr(
@@ -172,7 +178,8 @@ class TestFHIRServerWriter:
 
         assert result["delivery_status"] == "stored_locally"
         assert result["server_status_code"] == 401
-        assert "error" not in result
+        assert result["delivery_error"] == "ehr-auth-rejected"
+        assert "text" not in result and "error" not in result
 
     def test_stores_locally_when_server_unavailable(self):
         state = {
@@ -242,6 +249,22 @@ class TestParseServerIds:
 
     def test_empty_response(self):
         assert _parse_server_ids({"entry": []}, {}) == {}
+
+    def test_absolute_locations_are_accepted(self):
+        bundle = {"entry": [{"fullUrl": "urn:uuid:aaa"}]}
+        response = {"entry": [{"response": {
+            "location": "https://ehr.example/fhir/R4/Patient/123/_history/7",
+        }}]}
+        assert _parse_server_ids(bundle, response) == {"urn:uuid:aaa": "Patient/123"}
+
+    def test_a_different_entry_count_is_not_an_id_map(self):
+        bundle = {"entry": [{"fullUrl": "urn:uuid:aaa"}]}
+        assert _parse_server_ids(bundle, {"entry": []}) is None
+
+    def test_an_entry_without_a_usable_location_is_not_an_id_map(self):
+        bundle = {"entry": [{"fullUrl": "urn:uuid:aaa"}]}
+        response = {"entry": [{"response": {}}]}
+        assert _parse_server_ids(bundle, response) is None
 
 
 class TestCarePlanCRUD:
@@ -631,6 +654,10 @@ class TestRehydration:
     def test_rejected_plan_is_restored_as_entered_in_error(self, monkeypatch):
         self._approve_one(monkeypatch)
         monkeypatch.setattr(writer_module.requests, "put", lambda *a, **k: SimpleNamespace(status_code=200, text="", json=lambda: {}))
+        monkeypatch.setattr(
+            writer_module.requests, "get",
+            lambda *a, **k: SimpleNamespace(status_code=404, json=lambda: {}),
+        )
         cp_id = TestApprovalWorkflow._store_care_plan(self)
         approve_care_plan(cp_id, reviewer=ReviewerContext(display="Dr. Smith"))
         reject_care_plan(cp_id, "demo reset")
@@ -645,3 +672,121 @@ class TestRehydration:
         writer_module._care_plans.clear()
         assert rehydrate_care_plans_from_jobs() == 0
         assert get_care_plan(cp_id) is None
+
+
+class TestWriteResultCodes:
+    def test_a_token_failure_is_a_failure_and_never_posts_unauthenticated(self, monkeypatch):
+        calls: list[str] = []
+        monkeypatch.setattr(writer_module, "FHIR_CLIENT_ID", "client")
+        monkeypatch.setattr(writer_module, "FHIR_CLIENT_SECRET", "secret")
+        monkeypatch.setattr(writer_module, "_token_cache", {"token": "", "expires_at": 0.0})
+
+        def fake_post(url, **kwargs):
+            calls.append(url)
+            raise writer_module.requests.ConnectionError("down")
+
+        monkeypatch.setattr(writer_module.requests, "post", fake_post)
+        result = _post_bundle(_sample_bundle())
+        assert result["delivery_status"] == "error"
+        assert result["delivery_error"] == "ehr-auth-failed"
+        assert result["server_ids"] == {}
+        assert len(calls) == 1 and calls[0].endswith("/oauth2/token")
+
+    def test_a_response_with_a_different_shape_is_unreadable(self, monkeypatch):
+        monkeypatch.setattr(
+            writer_module.requests, "post",
+            lambda *a, **k: SimpleNamespace(
+                status_code=201, content=b"{}", text="",
+                json=lambda: {"entry": []},
+            ),
+        )
+        result = _post_bundle(_sample_bundle())
+        assert result["delivery_status"] == "stored_locally"
+        assert result["delivery_error"] == "ehr-response-shape"
+        assert result["server_ids"] == {}
+
+    def test_a_rejected_transaction_carries_a_stable_code(self, monkeypatch):
+        monkeypatch.setattr(
+            writer_module.requests, "post",
+            lambda *a, **k: SimpleNamespace(
+                status_code=422, content=b'{"resourceType":"OperationOutcome"}',
+                text='{"resourceType":"OperationOutcome"}',
+                json=lambda: {"resourceType": "OperationOutcome"},
+            ),
+        )
+        result = _post_bundle(_sample_bundle())
+        assert result["delivery_status"] == "error"
+        assert result["delivery_error"] == "ehr-rejected"
+        assert "text" not in result and "error" not in result
+
+    def test_an_unreachable_server_is_a_failed_delivery(self, monkeypatch):
+        monkeypatch.setattr(
+            writer_module.requests, "post",
+            lambda *a, **k: (_ for _ in ()).throw(writer_module.requests.ConnectionError("down")),
+        )
+        result = _post_bundle(_sample_bundle())
+        assert result["delivery_status"] == "stored_locally"
+        assert result["delivery_error"] == "ehr-unreachable"
+
+    def test_the_local_record_is_active_only_after_delivery(self, monkeypatch):
+        monkeypatch.setattr(
+            writer_module.requests, "post",
+            lambda *a, **k: SimpleNamespace(
+                status_code=500, content=b"{}", text="", json=lambda: {},
+            ),
+        )
+        result = fhir_server_writer({
+            "fhir_bundle": _sample_bundle(),
+            "patient_reference": "Patient/patient-1",
+            "approved": True,
+        })
+        assert result["delivery_status"] == "error"
+        assert get_care_plan(result["careplan_id"])["status"] == "approved-undelivered"
+
+
+class TestRejectReadModifyWrite:
+    def test_reject_reads_the_server_copy_and_puts_that_back(self, monkeypatch):
+        result = fhir_server_writer({
+            "fhir_bundle": _sample_bundle(),
+            "patient_reference": "Patient/patient-1",
+            "approved": True,
+        })
+        assert result["delivery_status"] == "delivered"
+        careplan_id = result["careplan_id"]
+        server_ref = next(
+            value for value in get_care_plan(careplan_id)["server_ids"].values()
+            if value.startswith("CarePlan/")
+        )
+        server_copy = {
+            "resourceType": "CarePlan", "id": "server-careplan",
+            "status": "active",
+            "subject": {"reference": "Patient/server-patient"},
+            "note": [{"text": "kept from the server"}],
+        }
+        reads: list[str] = []
+        puts: list[tuple[str, dict]] = []
+
+        def fake_get(url, **kwargs):
+            reads.append(url)
+            return SimpleNamespace(status_code=200, json=lambda: deepcopy(server_copy))
+
+        def fake_put(url, *, json=None, headers=None, timeout=None, **_kwargs):
+            puts.append((url, json))
+            return SimpleNamespace(status_code=200)
+
+        monkeypatch.setattr(writer_module.requests, "get", fake_get)
+        monkeypatch.setattr(writer_module.requests, "put", fake_put)
+
+        assert reject_care_plan(careplan_id, "Dose too high")["status"] == "entered-in-error"
+        assert reads and reads[0].endswith("/" + server_ref)
+        assert puts == [(
+            f"{writer_module.FHIR_SERVER_URL}/{server_ref}",
+            {
+                **server_copy,
+                "status": "entered-in-error",
+                "note": [
+                    {"text": "kept from the server"},
+                    {"text": "Rejected: Dose too high"},
+                ],
+            },
+        )]

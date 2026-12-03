@@ -6,6 +6,7 @@ import re
 from acp_writer.services.reviewer import ReviewerContext
 from cpg_contracts.approvals import artifact_revision, normalize_ref, verify_record
 from cpg_contracts.tracing import trace_safe
+from acp_writer.validators.fhir_syntax import safe_validate_fhir_bundle
 from fastapi import HTTPException
 
 
@@ -64,6 +65,16 @@ def write_approved_bundle(data: dict, store, writer) -> dict:
         raise HTTPException(503, detail={'error': 'approval-store-unavailable'}) from None
     if not isinstance(bundle, dict) or artifact_revision(bundle) != record.get('artifactRevision'):
         raise HTTPException(409, detail={'error': 'approval-mismatch'})
+    if record.get('outcome') == 'no-action':
+        if bundle.get('entry'):
+            raise HTTPException(409, detail={'error': 'approval-mismatch'})
+        return {
+            'delivery_status': 'skipped',
+            'reason': 'no-action',
+            'careplan_id': record['workflowInstanceId'],
+        }
+    if safe_validate_fhir_bundle(bundle):
+        raise HTTPException(409, detail={'error': 'artifact-invalid'})
     try:
         reviewer = ReviewerContext.model_validate(record.get('reviewer')).model_dump()
     except Exception:
@@ -77,5 +88,6 @@ def write_approved_bundle(data: dict, store, writer) -> dict:
         raise HTTPException(403, detail={'error': 'approval-required'})
     result = writer({'fhir_bundle': bundle, 'careplan_id': record['workflowInstanceId'],
                      'patient_reference': 'Patient/' + subject, 'issuer': issuer,
-                     'approved': True, 'reviewer': reviewer})
+                     'approved': True, 'reviewer': reviewer,
+                     'approval_record': record})
     return {**result, 'reviewRound': record['reviewRound'], 'artifactRevision': record['artifactRevision']}

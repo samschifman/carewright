@@ -1,0 +1,11 @@
+{
+  "resourceType": "Bundle",
+  "type": "transaction-response",
+  "entry": [
+    {"response": {"status": "200", "location": "Patient/synthetic-patient"}},
+    {"response": {"status": "201", "location": "ServiceRequest/synthetic-request-1"}},
+    {"response": {"status": "201", "location": "CarePlan/synthetic-careplan-1"}},
+    {"response": {"status": "201", "location": "Device/synthetic-device-1"}},
+    {"response": {"status": "201", "location": "Provenance/synthetic-provenance-1"}}
+  ]
+}

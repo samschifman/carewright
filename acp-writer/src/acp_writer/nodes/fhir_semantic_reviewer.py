@@ -1,7 +1,7 @@
 """FHIR Semantic Reviewer — LLM review of FHIR Bundle for clinical coherence.
 
 Checks goal-activity consistency, medication dose reasonableness,
-AI Transparency completeness. APPROVE/REVISE protocol, max 2 loops.
+AI Transparency completeness. APPROVE/REVISE protocol; unreadable responses escalate, never approve.
 """
 
 import copy
@@ -10,7 +10,7 @@ import logging
 import time
 
 from acp_writer.llm import get_llm
-from acp_writer.llm_json import loads_json
+from acp_writer.review_verdict import run_review
 from acp_writer.output import write_artifact
 from acp_writer.prompts.fhir_semantic_reviewer import (
     FHIR_SEMANTIC_REVIEWER_SYSTEM,
@@ -56,10 +56,13 @@ def fhir_semantic_reviewer(state: CarePlanComposerState) -> dict:
     output_dir = state.get("output_dir", "")
 
     if not bundle.get("entry"):
-        logger.info("Empty FHIR bundle — auto-approving")
+        logger.info("Empty FHIR bundle — not applicable to semantic review")
         return {
             "fhir_review_feedback": "",
             "fhir_review_count": review_count + 1,
+            "fhir_review_status": "not-applicable",
+            "fhir_review_reason": None,
+            "fhir_review_issues": [],
         }
 
     logger.info("── FHIR Semantic Reviewer (iteration %d) ──", review_count + 1)
@@ -74,44 +77,30 @@ def fhir_semantic_reviewer(state: CarePlanComposerState) -> dict:
     logger.info("Calling LLM...")
     t0 = time.time()
 
-    response = llm.invoke([
+    outcome = run_review(llm, [
         {"role": "system", "content": FHIR_SEMANTIC_REVIEWER_SYSTEM},
         {"role": "user", "content": user_prompt},
     ])
-
-    elapsed = time.time() - t0
-    logger.info("LLM responded in %.1fs", elapsed)
-
-    try:
-        review = loads_json(content_to_text(response.content))
-    except (json.JSONDecodeError, Exception) as e:
-        logger.warning('Could not parse FHIR review response, treating as APPROVE exception_type=%s (details redacted)', type(e).__name__)
-        review = {"verdict": "APPROVE", "issues": []}
-
-    verdict = review.get("verdict", "APPROVE").upper()
-    issues = review.get("issues", [])
-
+    logger.info("FHIR reviewer outcome status=%s attempts=%d", outcome["status"], outcome["attempts"])
+    written = {"verdict": outcome["status"].upper(), "reason": outcome["reason"], "issues": outcome["issues"]}
     if output_dir:
-        write_artifact(output_dir, f"fhir-review-{review_count + 1}.json", review)
+        write_artifact(output_dir, f"fhir-review-{review_count + 1}.json", written)
 
-    if verdict == "REVISE" and issues:
+    feedback = ""
+    if outcome["status"] == "revise":
         feedback_parts = []
-        for i, issue in enumerate(issues, 1):
+        for i, issue in enumerate(outcome["issues"], 1):
             severity = issue.get("severity", "error")
             resource = issue.get("resource", "")
             desc = issue.get("description", "")
             fix = issue.get("fix", "")
             feedback_parts.append(f"{i}. [{severity}] {resource}: {desc} — Fix: {fix}")
         feedback = "\n".join(feedback_parts)
-        logger.info("FHIR REVISE: %d issues", len(issues))
 
-        return {
-            "fhir_review_feedback": feedback,
-            "fhir_review_count": review_count + 1,
-        }
-
-    logger.info("FHIR APPROVED (iteration %d)", review_count + 1)
     return {
-        "fhir_review_feedback": "",
+        "fhir_review_feedback": feedback,
         "fhir_review_count": review_count + 1,
+        "fhir_review_status": outcome["status"],
+        "fhir_review_reason": outcome["reason"],
+        "fhir_review_issues": outcome["issues"],
     }

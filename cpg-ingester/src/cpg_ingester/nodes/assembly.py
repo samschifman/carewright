@@ -388,6 +388,26 @@ def _preflight_template(
         return [], [f"BPMN preflight unavailable: {exc}"], False
 
 
+def _escalate_duplicate_decision_ids(dmn_results: list[dict]) -> None:
+    """Escalate every decision whose model id is produced more than once."""
+    counts = Counter(
+        (result.get("decision_model_summary") or {}).get("id")
+        for result in dmn_results
+        if result.get("dmn_xml")
+        and (result.get("decision_model_summary") or {}).get("id")
+    )
+    for result in dmn_results:
+        model_id = (result.get("decision_model_summary") or {}).get("id")
+        if not result.get("dmn_xml") or not model_id:
+            continue
+        if counts[model_id] > 1:
+            result["escalated"] = True
+            result["escalation_reason"] = "duplicate-decision-model-id"
+            result["escalation_errors"] = [
+                f"Decision model id '{model_id}' is produced by more than one decision in this run."
+            ]
+
+
 def _resolve_template_links(
     bpmn_results: list[dict],
     recommendations: list[dict],
@@ -397,6 +417,7 @@ def _resolve_template_links(
     artifact_review: dict | None = None,
 ) -> list[dict]:
     """Resolve template links, normalize IR, and compile publishable versions."""
+    _escalate_duplicate_decision_ids(dmn_results)
     for recommendation in recommendations:
         recommendation["automation_template_ids"] = []
     rec_by_id = {
@@ -438,7 +459,8 @@ def _resolve_template_links(
             # acp-writer registers what is published. A template reference is
             # therefore "delivered" on the same condition; anything stricter
             # here escalates templates for decisions the consumer actually has.
-            if result.get("dmn_xml"):
+            if (result.get("dmn_xml")
+                    and result.get("escalation_reason") != "duplicate-decision-model-id"):
                 delivered_dmn_ids.add(summary["id"])
     for item in manifest:
         if item.get("type") == "decision" and item.get("model_id"):

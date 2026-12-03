@@ -20,7 +20,8 @@ Two-phase LangGraph pipeline:
 9. **Terminology Validator** — Verify all codes against SNOMED/RxNorm/LOINC/ICD-10
 10. **FHIR Syntax Validator** — Structural validation + AI Transparency IG compliance
 11. **FHIR Semantic Reviewer** — LLM review for clinical coherence (max 2 loops)
-12. **FHIR Server Writer** — POST to HAPI FHIR + approve/reject workflow
+12. **FHIR Server Writer** — write the approved transaction to the destination
+    FHIR R4 server, read it back, then approve/reject and publish automations
 
 ```mermaid
 flowchart TD
@@ -135,12 +136,16 @@ REST API defined in [`api/openapi.yaml`](api/openapi.yaml). MCP tools in [`api/m
 | `search_recommendations` | Search recommendations by similarity |
 | `generate_careplan` | Generate a care plan from an IPS Bundle |
 
-DMN deployment validates the model with the decision service before storing it
-when that service is available. Invalid engine validation returns HTTP 422 with
-structured messages; an unavailable engine keeps the normal deploy path
-fail-open. Use `?validate_only=true` to validate without storing. A model ID
-collision across different `source_cpg` values returns HTTP 409 unless
-`?replace=true` is supplied.
+DMN deployment validates the model with the decision service before storing it.
+Every stored model must name its owning guideline (`source_cpg`) or the deploy is
+refused with `400 source-cpg-required`. Invalid engine validation returns HTTP 422
+with structured messages; an **unavailable engine refuses the deploy** with
+`503 decision-engine-unavailable` (nothing is stored), unless the development-only
+`ACP_ALLOW_UNVALIDATED_DMN=true` is set, which logs a startup warning and stores
+models without engine validation. Use `?validate_only=true` to validate without
+storing. A model ID collision across different `source_cpg` values returns HTTP
+409 unless `?replace=true` is supplied; a model whose id does not match its own
+identity returns 422. The same rules hold on the MCP deploy tool.
 
 ## AI Transparency
 
@@ -186,9 +191,8 @@ authoritative component, so validation lives there, not in the BFF. A submission
 whose `reviewRound` no longer matches `careplanReviewCount` (the clinician
 reviewed a plan version that has since been superseded) is **discarded** and the
 gate re-arms on the current plan, rather than approving content the clinician
-never saw. `reviewRound == null` is treated as valid (fail-open) for older
-clients and manual `curl` events; that path is exercised by
-`working/issue-169-conflict-surfacing/verify-review-gate.sh`.
+never saw. A submission with `reviewRound == null` is **discarded** as well: it
+cannot be shown to have been made against the armed round.
 
 This replaces all timing/dedupe machinery that previously lived in the BFF: the
 BFF now passes the review through verbatim (wrapping engine-unavailable errors as
@@ -225,11 +229,42 @@ sequenceDiagram
 | `ACP_CAPTURE_PROMPTS` | `true` to emit AI-InputPrompt DocumentReferences for the captured prompts |
 | `LLM_MODEL_CARD_URL` | URL of the model card; emitted as an AI-ModelCard DocumentReference |
 | `ACP_REVIEWER_DISPLAY` | Default reviewer display name recorded as the verifier on approval |
-| `ACP_REVIEWER_REFERENCE` | Default reviewer FHIR reference (e.g. `Practitioner/123`) |
+| `ACP_REVIEWER_REFERENCE` | Default reviewer FHIR reference (e.g. `Practitioner/123`). Unset by default: a reference that does not exist in the destination would make every readback fail |
 | `ACP_REVIEWER_ID_SYSTEM` | Identifier system for the default reviewer |
 | `ACP_REVIEWER_ID_VALUE` | Identifier value for the default reviewer |
 
 Reviewer identity comes from the configured default in `services/reviewer.py`. Browser review requests cannot override it; a SMART identity hint does not establish clinical attribution.
+
+### Review findings and acknowledgement
+
+Run detail carries `reviewFindings`, computed by the server from the stored
+bundle, the stored planning brief and the workflow callbacks on every read
+(`services/review_findings.py`). The browser never supplies the list, so a
+finding cannot be removed by editing a request.
+
+- `blocking` findings refuse approval (`409 artifact-invalid`).
+- `advisory` findings must each be acknowledged before approval succeeds
+  (`409 findings-unacknowledged` when the list changed since it was shown).
+- `info` findings are context only.
+
+Approval writes a **signed approval record** bound to the exact artifact revision
+and to the session patient, issuer and write destination. The write path verifies
+the signature, the artifact revision and the destination before any transaction,
+so a record signed for another artifact or another EHR is refused. See
+[Review safeguards](../docs/review-safeguards.md) for the full code table,
+guideline selection, allergy and unit findings, and the no-action outcome.
+
+### Delivered versus verified writes
+
+A `2xx` transaction is *delivered*; the local record becomes `active` only then.
+The writer then reads the plan back and resolves every reference of the approved
+transaction. `verification.status` is `verified`, `failed` or `unavailable`, and
+**automations are not published unless it is `verified`** — the publisher refuses
+any job with `write-unverified`, on every path including startup recovery. A run
+whose write did not deliver or did not verify is shown as failed with its code
+(`ehr-unreachable`, `ehr-auth-failed`, `ehr-auth-rejected`, `ehr-rejected`,
+`ehr-response-unreadable`, `ehr-response-shape`, `ehr-write-failed`,
+`ehr-write-unverified`).
 
 ## Clinical Data Extraction
 
@@ -315,6 +350,8 @@ The decision service bundles no DMN models. It compiles and validates DMN sent b
 Launch from the EHR at `/api/v1/launch?iss=...&launch=...`; register `/api/v1/launch/callback` as the redirect. Configure `SMART_CLIENT_ID`, `SMART_CLIENT_SECRET`, comma-separated `SMART_ISS_ALLOWLIST`, `SMART_REDIRECT_URI` and exact `ACP_PUBLIC_ORIGIN` on the BFF. Credentials stay server-side. `SMART_FHIR_INTERNAL_BASE` optionally supplies the internal FHIR base for backend requests; the browser continues using the declared EHR origin. Use a single EHR patient-identifier authority per writer deployment.
 
 The callback creates an eight-hour patient session. Browser requests include its cookie and use the CSRF token from `/api/v1/session` for mutations; logout revokes it. Runs and CarePlans are patient scoped. Direct IPS submission is disabled unless `ACP_ALLOW_DIRECT_IPS=true` for synthetic development/evaluation, and that flag is accepted only with a localhost public origin (the BFF refuses to start otherwise). `SESSION_COOKIE_SECURE=false` is accepted only with a localhost HTTP public origin. Use one BFF replica/worker with Recreate updates.
+
+`ACP_WRITE_TARGET_ISSUERS` is the comma-separated list of EHR issuers whose sessions may write to the destination; a SMART run from any other issuer is `blocked` and the review gate refuses it with `issuer-not-write-target`. Both the BFF and the fhir-server must receive the same value. When running under the operator, set `spec.smart.writeTargetIssuers` instead of `extraEnv`; existing SMART deployments must add that field on upgrade or approvals will be refused. `ACP_ALLOW_PATIENT_IMPORT=true` turns such a run into an explicit patient import instead (it logs a warning at startup) and is intended for development or evaluation only.
 
 Internal callers send the receiver's `X-Service-Token`. Reviews require the displayed `reviewRound` and `artifactRevision`. `/api/v1/write` and status activation require `approval_ref`, `fhir_bundle_ref` and the workflow instance `careplan_id`; a service token, inline bundle or `approved=true` alone cannot publish. Provision `APPROVAL_SIGNING_KEY` only to the BFF and FHIR publication service in this pipeline. MCP generation produces drafts. See [security](../docs/security.md) for deployment wiring, accepted gaps and rotation.
 

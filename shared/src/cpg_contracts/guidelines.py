@@ -12,6 +12,8 @@ from pydantic import BaseModel
 
 CONTRACT_VERSION = "1.1"
 
+SUPPORTED_CONTRACT_VERSIONS = frozenset({"1.0", "1.1"})
+
 
 class GradingSystem(str, Enum):
     GRADE = "GRADE"

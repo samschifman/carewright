@@ -59,7 +59,7 @@ class TestFHIRSemanticReviewer:
         assert result["fhir_review_count"] == 1
 
     @patch("acp_writer.nodes.fhir_semantic_reviewer.get_llm")
-    def test_unparseable_treated_as_approve(self, mock_get_llm):
+    def test_unparseable_is_not_approval(self, mock_get_llm):
         mock_llm = MagicMock()
         mock_response = MagicMock()
         mock_response.content = "The bundle looks clinically sound."
@@ -68,12 +68,16 @@ class TestFHIRSemanticReviewer:
 
         result = fhir_semantic_reviewer(_make_state())
         assert result["fhir_review_feedback"] == ""
+        assert result["fhir_review_status"] == "unverified"
+        assert result["fhir_review_reason"] == "unparseable"
+        assert mock_llm.invoke.call_count == 3
 
-    def test_empty_bundle_auto_approves(self):
+    def test_empty_bundle_is_not_applicable_not_approved(self):
         state = _make_state({"resourceType": "Bundle", "type": "transaction", "entry": []})
         result = fhir_semantic_reviewer(state)
         assert result["fhir_review_feedback"] == ""
         assert result["fhir_review_count"] == 1
+        assert result["fhir_review_status"] == "not-applicable"
 
     @patch("acp_writer.nodes.fhir_semantic_reviewer.get_llm")
     def test_increments_count(self, mock_get_llm):

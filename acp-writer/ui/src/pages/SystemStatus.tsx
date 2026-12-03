@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import {
+  Alert,
   DescriptionList,
   DescriptionListDescription,
   DescriptionListGroup,
@@ -29,6 +30,7 @@ export function SystemStatus() {
 
   const cpgs = status?.knowledgeBase?.cpgs ?? [];
   const decisions = status?.decisionEngine?.decisions ?? [];
+  const registration = status?.artifactRegistration;
 
   return (
     <PageSection>
@@ -61,6 +63,19 @@ export function SystemStatus() {
               </DescriptionListDescription>
             </DescriptionListGroup>
           </DescriptionList>
+
+          {registration && !registration.complete && (
+            <Alert
+              variant="warning"
+              isInline
+              title="Guideline library is not fully loaded"
+              style={{ marginTop: "1rem" }}
+            >
+              {(registration.failures ?? []).length > 0
+                ? `${(registration.failures ?? []).length} artifact registration(s) are pending or failed. New runs are refused until they succeed.`
+                : "New runs are refused until registration completes."}
+            </Alert>
+          )}
 
           {cpgs.length > 0 && (
             <>

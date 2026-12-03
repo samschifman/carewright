@@ -32,7 +32,7 @@ def clear_models():
 class TestApiDeploymentValidation:
     @patch("acp_writer.api._validate_dmn_with_engine", return_value=VALIDATION_FAILED)
     def test_invalid_model_returns_422_with_engine_messages(self, _validate):
-        response = client.post("/api/v1/decisions/models", content=DMN)
+        response = client.post("/api/v1/decisions/models?source_cpg=CPG-X", content=DMN)
 
         assert response.status_code == 422
         assert response.json() == {
@@ -43,10 +43,10 @@ class TestApiDeploymentValidation:
 
     @patch("acp_writer.api._validate_dmn_with_engine", return_value=VALIDATION_OK)
     def test_valid_model_is_deployed(self, _validate):
-        response = client.post("/api/v1/decisions/models", content=DMN)
+        response = client.post("/api/v1/decisions/models?source_cpg=CPG-X", content=DMN)
 
         assert response.status_code == 201
-        assert response.json()["id"] == "test-model"
+        assert response.json()["id"] == "test"
         _validate.assert_called_once_with(DMN)
 
     @patch("acp_writer.api._validate_dmn_with_engine", return_value=VALIDATION_OK)
@@ -58,11 +58,12 @@ class TestApiDeploymentValidation:
         assert _dynamic_models == {}
 
     @patch("acp_writer.api._validate_dmn_with_engine", return_value=None)
-    def test_engine_unavailable_fails_open_for_deployment(self, _validate):
-        response = client.post("/api/v1/decisions/models", content=DMN)
+    def test_engine_unavailable_refuses_deployment_and_stores_nothing(self, _validate):
+        response = client.post("/api/v1/decisions/models?source_cpg=CPG-X", content=DMN)
 
-        assert response.status_code == 201
-        assert response.json()["id"] == "test-model"
+        assert response.status_code == 503
+        assert response.json() == {"error": "decision-engine-unavailable"}
+        assert _dynamic_models == {}
 
     @patch("acp_writer.api._validate_dmn_with_engine", return_value=None)
     def test_validate_only_reports_engine_unavailable(self, _validate):
@@ -75,7 +76,8 @@ class TestApiDeploymentValidation:
 class TestDecisionEngineDeploymentValidation:
     @patch("acp_writer.services.decision_engine._validate_dmn_with_engine", return_value=VALIDATION_FAILED)
     def test_pods_mode_returns_engine_messages(self, _validate):
-        response = decision_engine_client.post("/api/v1/decisions/models", content=DMN)
+        response = decision_engine_client.post(
+            "/api/v1/decisions/models?source_cpg=CPG-X", content=DMN)
 
         assert response.status_code == 422
         assert response.json()["messages"] == VALIDATION_FAILED["messages"]
@@ -90,6 +92,15 @@ class TestDecisionEngineDeploymentValidation:
         assert response.json() == VALIDATION_OK
         assert _dynamic_models == {}
 
+    @patch("acp_writer.services.decision_engine._validate_dmn_with_engine", return_value=None)
+    def test_pods_mode_engine_unavailable_refuses_deployment(self, _validate):
+        response = decision_engine_client.post(
+            "/api/v1/decisions/models?source_cpg=CPG-X", content=DMN)
+
+        assert response.status_code == 503
+        assert response.json() == {"error": "decision-engine-unavailable"}
+        assert _dynamic_models == {}
+
     @patch("acp_writer.services.decision_engine._validate_dmn_with_engine", return_value=VALIDATION_OK)
     def test_pods_mode_source_cpg_collision_requires_replace(self, _validate):
         first = decision_engine_client.post(
@@ -100,8 +111,10 @@ class TestDecisionEngineDeploymentValidation:
         collision = decision_engine_client.post(
             "/api/v1/decisions/models?source_cpg=CPG-Y", content=DMN)
         assert collision.status_code == 409
-        assert collision.json()["existing_source_cpg"] == "CPG-X"
-        assert collision.json()["source_cpg"] == "CPG-Y"
+        assert collision.json() == {
+            "error": "decision-model-id-collision",
+            "model_id": "test",
+        }
 
         replaced = decision_engine_client.post(
             "/api/v1/decisions/models?source_cpg=CPG-Y&replace=true", content=DMN)
@@ -165,7 +178,7 @@ class TestEngineValidationTransport:
         with patch("acp_writer.api.requests.post", return_value=self.response(200, body)):
             assert _validate_dmn_with_engine(DMN) == body
 
-    def test_connection_and_timeout_fail_open(self):
+    def test_connection_and_timeout_report_engine_unavailable(self):
         import requests
         for exc in (requests.ConnectionError(), requests.Timeout()):
             with patch("acp_writer.api.requests.post", side_effect=exc):

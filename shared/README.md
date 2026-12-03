@@ -6,7 +6,13 @@ Cross-component contracts and utilities. Used sparingly to prevent coupling betw
 
 Python package defining the data types that form the API contract between components. Both cpg-ingester and acp-writer depend on this package; neither depends on the other.
 
-Contract version: `1.0` (see `CONTRACT_VERSION` in `cpg_contracts.guidelines`)
+Contract version: `1.1`; the writer accepts `1.0` and `1.1`
+(`SUPPORTED_CONTRACT_VERSIONS` in `cpg_contracts.guidelines`, current value in
+`CONTRACT_VERSION`).
+
+Producers stamp `CONTRACT_VERSION` on every bundle they publish, and every
+ingestion point refuses a bundle whose version is neither `1.0` nor `1.1`
+without registering anything.
 
 ### Contract Types
 
@@ -31,6 +37,15 @@ dependencies = [
     "cpg-contracts @ file:///${PROJECT_ROOT}/shared",
 ]
 ```
+
+### Object keys
+
+Artifact object keys are shared across components. `cpg_contracts.artifact_paths`
+provides `OBJECT_KEY_SEGMENT` (the segment pattern), `validate_object_key`
+(rejects a key outside the declared set), `safe_object_name` (derives one safe
+segment from a file name) and `validated_run_artifact_key` (builds a run-scoped
+key after validating decoded route components). A key is one or more
+`/`-separated segments of `[A-Za-z0-9][A-Za-z0-9._-]*`.
 
 ### MinIO credentials in OpenShell sandboxes
 

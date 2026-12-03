@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from acp_writer.citations import cited_ids
 from acp_writer.llm import get_llm
 from acp_writer.llm_json import loads_json
 from acp_writer.output import write_artifact
@@ -312,6 +313,25 @@ def _format_conditions(condition_codes: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _format_allergies(allergy_codes: list[dict], allergy_status: str | None) -> str:
+    if allergy_codes:
+        lines = []
+        for allergy in allergy_codes:
+            label = allergy.get("display") or allergy.get("code") or "unknown"
+            detail_parts = []
+            if allergy.get("criticality"):
+                detail_parts.append(f"criticality: {allergy['criticality']}")
+            reactions = allergy.get("reactions") or []
+            if reactions:
+                detail_parts.append("reactions: " + ", ".join(reactions))
+            suffix = f" ({'; '.join(detail_parts)})" if detail_parts else ""
+            lines.append(f"- {allergy.get('id', 'allergy')}: {label}{suffix}")
+        return "\n".join(lines)
+    if allergy_status == "unavailable":
+        return "Allergy information was not available in the patient summary."
+    return "None recorded."
+
+
 def _format_dmn_results(dmn_results: list[dict]) -> str:
     if not dmn_results:
         return "No DMN decisions evaluated."
@@ -350,21 +370,32 @@ def _format_demographics(demographics: dict) -> str:
     return ", ".join(parts) if parts else "Unknown"
 
 
-def _sanitize_provenance(brief_data: dict, default_cpg: str) -> None:
-    """Default null/missing source_cpg on goals & activities to the run's CPG.
+def _sanitize_provenance(brief_data: dict, recommendations: list[dict]) -> None:
+    """Fill a missing source_cpg only from a cited, retrieved recommendation.
 
-    source_cpg is a required string on PlanGoal / PlanActivity, but the LLM
-    routinely emits ``source_cpg: null`` for lifestyle/general items that aren't
-    tied to a specific recommendation. A single null makes the whole
-    PlanningBrief fail validation, so plan_composer falls back to an EMPTY plan
-    (0 goals / 0 activities) — which surfaces as a blank care plan, especially
-    on a request_changes regeneration. Coerce nulls to the applicable CPG so
-    provenance stays meaningful and the item survives validation.
+    ``source_cpg`` is a required string on PlanGoal / PlanActivity. A null makes
+    the whole PlanningBrief fail validation and the composer fall back to an
+    empty plan, so a missing value is coerced here — but never from the first
+    applicable guideline (that fabricates attribution). With no valid cited
+    recommendation it becomes ``"unspecified"`` and the citation check reports
+    it.
     """
+    by_id = {
+        str(entry["id"]): entry
+        for entry in recommendations or []
+        if isinstance(entry, dict) and entry.get("id")
+    }
     for key in ("goals", "activities"):
         for item in brief_data.get(key) or []:
-            if isinstance(item, dict) and not item.get("source_cpg"):
-                item["source_cpg"] = default_cpg
+            if not isinstance(item, dict) or item.get("source_cpg"):
+                continue
+            inferred = None
+            for rec_id in cited_ids(item):
+                recommendation = by_id.get(rec_id)
+                if recommendation and recommendation.get("source_cpg"):
+                    inferred = recommendation["source_cpg"]
+                    break
+            item["source_cpg"] = inferred or "unspecified"
 
 
 def _format_base_plan(base_goals: list[dict], base_activities: list[dict]) -> str:
@@ -401,6 +432,7 @@ def plan_composer(state: CarePlanComposerState) -> dict:
     patient_ref = state.get("patient_reference", "Patient/unknown")
     demographics = state.get("patient_demographics", {})
     condition_codes = state.get("condition_codes", [])
+    allergy_codes = state.get("allergy_codes", [])
     dmn_results = state.get("dmn_results", [])
     recommendations = state.get("recommendations", [])
     applicable_cpgs = state.get("applicable_cpgs", [])
@@ -459,6 +491,8 @@ def plan_composer(state: CarePlanComposerState) -> dict:
             "review_status": "flagged",
             "review_feedback": "No clinical practice guidelines matched this patient's conditions. "
                 "Register applicable guidelines and ingest recommendations before generating a care plan.",
+            "no_action_reason": "no-applicable-guideline",
+            "automated_review": {"status": "not-applicable"},
         }
         if output_dir:
             write_artifact(output_dir, "planning-brief.json", brief_dict)
@@ -475,6 +509,7 @@ def plan_composer(state: CarePlanComposerState) -> dict:
         patient_reference=patient_ref,
         demographics=_format_demographics(demographics),
         conditions=_format_conditions(condition_codes),
+        allergies=_format_allergies(allergy_codes, demographics.get("allergy_status")),
         dmn_results=_format_dmn_results(dmn_results),
         recommendations=_format_recommendations(recommendations),
         prior_plan=_format_base_plan(base_goals, base_activities),
@@ -535,7 +570,7 @@ def plan_composer(state: CarePlanComposerState) -> dict:
         # untouched (default []) on authoring / monolith runs with no history.
         if review_history:
             brief_data["revision_history"] = normalize_review_history(review_history)
-        _sanitize_provenance(brief_data, cpg_ids[0] if cpg_ids else "unspecified")
+        _sanitize_provenance(brief_data, recommendations)
         _neutralize_unprovided_pronouns(brief_data, demographics)
         _resolve_missing_medication_codes(brief_data)
         merged_medication_groups = _merge_same_cpg_medication_regimens(brief_data)

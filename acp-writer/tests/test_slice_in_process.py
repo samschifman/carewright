@@ -64,6 +64,10 @@ def _signed_approval(monkeypatch, bundle):
         "artifactRevision": artifact_revision(bundle), "decision": "approve",
         "reviewer": default_reviewer().model_dump(),
         "sessionSubject": "slice-patient", "issuer": "",
+        "destination": {
+            "issuer": "", "patientId": "slice-patient", "mode": "standalone",
+            "patientIdentifierHashes": [],
+        },
     }, signing_key)
     class Store:
         def get_raw_in_bucket(self, bucket, key):
@@ -378,7 +382,7 @@ def test_saved_replay_generates_and_publishes_approved_careplan(monkeypatch, tmp
     monkeypatch.setattr(decision_engine, "_dynamic_models", models)
     monkeypatch.setattr(api, "_automation_registry", registry)
     monkeypatch.setattr(decision_engine.app.state, "automation_registry", registry)
-    monkeypatch.setattr(decision_engine, "_validate_dmn_with_engine", lambda _xml: None)
+    monkeypatch.setattr(decision_engine, "_validate_dmn_with_engine", lambda _xml: {"valid": True, "messages": []})
     monkeypatch.setattr(api, "validate_bpmn", lambda _xml: {"valid": True, "messages": []})
     monkeypatch.setattr(
         decision_engine.app.state,
@@ -434,8 +438,15 @@ def test_saved_replay_generates_and_publishes_approved_careplan(monkeypatch, tmp
                 return automation_client.post(parsed.path, json=json, **common)
             raise AssertionError("unexpected outbound POST in in-process slice test")
 
+        def dispatch_get(url, *, headers=None, timeout=None, params=None):
+            parsed = urlsplit(url)
+            if parsed.path.startswith("/fhir/R4/"):
+                return fhir_backend_client.get(parsed.path, headers=headers or {})
+            raise AssertionError("unexpected outbound GET in in-process slice test")
+
         monkeypatch.setattr(bff.http_requests, "post", dispatch_post)
         monkeypatch.setattr(fhir_server_writer.requests, "post", dispatch_post)
+        monkeypatch.setattr(fhir_server_writer.requests, "get", dispatch_get)
 
         registration = bff_client.post("/api/v1/notifications/artifacts-available", json={
             "cpg_id": CPG_ID,
@@ -504,7 +515,14 @@ def test_saved_replay_generates_and_publishes_approved_careplan(monkeypatch, tmp
 
         generated = fhir_bundle_generator({
             "planning_brief": brief.model_dump(mode="json", exclude_none=True),
-            "patient_demographics": {"name": "Synthetic Patient", "gender": "unknown"},
+            "patient_demographics": {
+                "id": "slice-patient",
+                "name": "Synthetic Patient",
+                "gender": "unknown",
+                "identifiers": [
+                    {"system": "http://hospital.example/mrn", "value": "MRN-1"},
+                ],
+            },
             "careplan_id": CAREPLAN_ID,
             "llm_model": "test-model",
         })["fhir_bundle"]
@@ -589,8 +607,8 @@ def test_live_fixture_replay_runs_pipeline_validation_approval_and_publication(m
     monkeypatch.setattr(decision_engine, "_dynamic_models", models)
     monkeypatch.setattr(api, "_automation_registry", registry)
     monkeypatch.setattr(decision_engine.app.state, "automation_registry", registry)
-    monkeypatch.setattr(decision_engine, "_validate_dmn_with_engine", lambda _xml: None)
-    monkeypatch.setattr(api, "_validate_dmn_with_engine", lambda _xml: None)
+    monkeypatch.setattr(decision_engine, "_validate_dmn_with_engine", lambda _xml: {"valid": True, "messages": []})
+    monkeypatch.setattr(api, "_validate_dmn_with_engine", lambda _xml: {"valid": True, "messages": []})
     kogito_calls = []
 
     def validate_with_stubbed_kogito(xml):
@@ -657,8 +675,15 @@ def test_live_fixture_replay_runs_pipeline_validation_approval_and_publication(m
                 return automation_client.post(parsed.path, json=json, **common)
             raise AssertionError("unexpected outbound POST in live replay")
 
+        def dispatch_get(url, *, headers=None, timeout=None, params=None):
+            parsed = urlsplit(url)
+            if parsed.path.startswith("/fhir/R4/"):
+                return fhir_backend_client.get(parsed.path, headers=headers or {})
+            raise AssertionError("unexpected outbound GET in live replay")
+
         monkeypatch.setattr(bff.http_requests, "post", dispatch_post)
         monkeypatch.setattr(fhir_server_writer.requests, "post", dispatch_post)
+        monkeypatch.setattr(fhir_server_writer.requests, "get", dispatch_get)
         monkeypatch.setattr(automation_publisher.requests, "post", dispatch_post)
 
         registration = bff_client.post("/api/v1/notifications/artifacts-available", json={
@@ -844,3 +869,166 @@ def test_live_fixture_replay_runs_pipeline_validation_approval_and_publication(m
                 params={"revision": record["revision"]},
             )
             assert fetched.status_code == 200
+class _StatusOnlyResponse:
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+    def json(self):
+        raise ValueError("no body")
+
+
+def _readback_fixture_bundle(
+    *,
+    addresses: list[str] | None = None,
+    verifier: str | None = None,
+) -> dict:
+    """A small transaction-shaped bundle whose references all point inside it."""
+    entries = [
+        {"fullUrl": "urn:uuid:pat", "resource": {"resourceType": "Patient"}},
+        {"fullUrl": "urn:uuid:cond", "resource": {"resourceType": "Condition"}},
+        {
+            "fullUrl": "urn:uuid:cp",
+            "resource": {
+                "resourceType": "CarePlan",
+                "subject": {"reference": "urn:uuid:pat"},
+                "addresses": [
+                    {"reference": value}
+                    for value in (addresses if addresses is not None else ["urn:uuid:cond"])
+                ],
+                "goal": [],
+                "activity": [],
+            },
+        },
+        {
+            "fullUrl": "urn:uuid:prov",
+            "resource": {
+                "resourceType": "Provenance",
+                "target": [{"reference": "urn:uuid:cp"}],
+                "agent": [{"who": {"reference": verifier or "urn:uuid:pat"}}],
+                "entity": [],
+            },
+        },
+    ]
+    return {"resourceType": "Bundle", "type": "transaction", "entry": entries}
+
+
+def _write_then_read_back(bundle: dict, *, status_overrides: dict | None = None):
+    """POST the bundle to the fake EHR, then read it back through the real verifier."""
+    from acp_writer.services.write_verification import verify_written_references
+
+    resources: dict[str, dict] = {}
+    app = _fake_fhir_app(resources)
+    base = "http://fhir.test/fhir/R4"
+
+    with TestClient(app) as client:
+        posted = client.post("/fhir/R4", json=bundle)
+        assert posted.status_code == 200
+        locations = [
+            entry["response"]["location"].split("/_history", 1)[0]
+            for entry in posted.json()["entry"]
+        ]
+        id_map = {
+            entry["fullUrl"]: location
+            for entry, location in zip(bundle["entry"], locations)
+        }
+        requested: list[str] = []
+
+        def dispatch_get(url, headers=None, timeout=None):
+            parsed_url = urlsplit(url)
+            requested.append(url)
+            assert parsed_url.netloc == "fhir.test", "readback left the configured base"
+            if status_overrides and parsed_url.path in status_overrides:
+                return _StatusOnlyResponse(status_overrides[parsed_url.path])
+            return client.get(parsed_url.path, headers=headers or {})
+
+        result = verify_written_references(
+            bundle,
+            id_map,
+            base_url=base,
+            headers={"Authorization": "Bearer synthetic"},
+            get=dispatch_get,
+        )
+    return result, requested, id_map
+
+
+def test_readback_of_a_resolvable_plan_is_verified():
+    result, requested, _ = _write_then_read_back(_readback_fixture_bundle())
+    assert result["status"] == "verified"
+    assert result["unresolved"] == []
+    assert result["checked"] >= 3
+    assert any("/CarePlan/" in url for url in requested)
+    assert any("/Provenance/" in url for url in requested)
+
+
+def test_readback_reports_a_dangling_verifier_reference_with_its_path():
+    result, _, _ = _write_then_read_back(
+        _readback_fixture_bundle(verifier="Practitioner/demo-clinician"),
+    )
+    assert result["status"] == "failed"
+    assert any(
+        item["path"] == "agent.who"
+        and item["reference"] == "Practitioner/demo-clinician"
+        for item in result["unresolved"]
+    )
+
+
+def test_readback_reports_a_missing_condition_reference_with_its_path():
+    result, _, _ = _write_then_read_back(
+        _readback_fixture_bundle(addresses=["Condition/missing"]),
+    )
+    assert result["status"] == "failed"
+    assert any(
+        item["path"] == "addresses" and item["reference"] == "Condition/missing"
+        for item in result["unresolved"]
+    )
+
+
+def test_a_server_error_during_readback_is_unavailable():
+    resources: dict[str, dict] = {}
+    app = _fake_fhir_app(resources)
+    base = "http://fhir.test/fhir/R4"
+    bundle = _readback_fixture_bundle()
+    from acp_writer.services.write_verification import verify_written_references
+
+    with TestClient(app) as client:
+        posted = client.post("/fhir/R4", json=bundle)
+        locations = [
+            entry["response"]["location"].split("/_history", 1)[0]
+            for entry in posted.json()["entry"]
+        ]
+        id_map = {
+            entry["fullUrl"]: location
+            for entry, location in zip(bundle["entry"], locations)
+        }
+        provenance_path = "/fhir/R4/" + id_map["urn:uuid:prov"]
+
+        def dispatch_get(url, headers=None, timeout=None):
+            parsed_url = urlsplit(url)
+            if parsed_url.path == provenance_path:
+                return _StatusOnlyResponse(503)
+            return client.get(parsed_url.path, headers=headers or {})
+
+        result = verify_written_references(
+            bundle, id_map, base_url=base, get=dispatch_get,
+        )
+    assert result["status"] == "unavailable"
+
+
+def test_readback_never_requests_a_foreign_host():
+    result, requested, _ = _write_then_read_back(
+        _readback_fixture_bundle(addresses=["https://other.example/fhir/Condition/x"]),
+    )
+    assert not any("other.example" in url for url in requested)
+    assert any(
+        item["reason"] == "foreign-reference"
+        and item["reference"] == "https://other.example/fhir/Condition/x"
+        for item in result["unresolved"]
+    )
+    assert result["status"] == "failed"
+
+
+def test_readback_beyond_the_reference_limit_is_unavailable():
+    addresses = [f"Condition/c{index}" for index in range(201)]
+    result, _, _ = _write_then_read_back(_readback_fixture_bundle(addresses=addresses))
+    assert result["status"] == "unavailable"
+    assert result["unresolved"][0]["reason"] == "too-many-references"

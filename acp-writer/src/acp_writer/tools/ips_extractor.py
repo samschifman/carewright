@@ -27,6 +27,8 @@ class ExtractionResult:
         fhir_reference: str | None = None,
         resource_type: str | None = None,
         match_basis: str | None = None,
+        unit_code: str | None = None,
+        unit_system: str | None = None,
     ):
         self.found = found
         self.value = value
@@ -35,6 +37,8 @@ class ExtractionResult:
         self.fhir_reference = fhir_reference
         self.resource_type = resource_type
         self.match_basis = match_basis
+        self.unit_code = unit_code
+        self.unit_system = unit_system
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {"found": self.found}
@@ -42,6 +46,10 @@ class ExtractionResult:
             d["value"] = self.value
         if self.unit:
             d["unit"] = self.unit
+        if self.unit_code:
+            d["unit_code"] = self.unit_code
+        if self.unit_system:
+            d["unit_system"] = self.unit_system
         if self.date:
             d["date"] = self.date
         if self.fhir_reference:
@@ -187,38 +195,49 @@ def _parse_date_key(date_str: str | None) -> str:
     return date_str
 
 
-def _extract_obs_value(obs_or_component: dict) -> tuple[Any, str | None]:
-    """Extract value from an Observation or component, trying all FHIR value types."""
+def _extract_obs_value(
+    obs_or_component: dict,
+) -> tuple[Any, str | None, str | None, str | None]:
+    """Extract (value, display unit, UCUM code, unit system) from a value[x]."""
     vq = obs_or_component.get("valueQuantity")
     if vq and vq.get("value") is not None:
-        return vq["value"], vq.get("unit")
+        return vq["value"], vq.get("unit"), vq.get("code"), vq.get("system")
 
     vcc = obs_or_component.get("valueCodeableConcept")
     if vcc:
         codings = vcc.get("coding", [])
         if codings:
-            return codings[0].get("code"), None
+            return codings[0].get("code"), None, None, None
         text = vcc.get("text")
         if text:
-            return text, None
+            return text, None, None, None
 
     vs = obs_or_component.get("valueString")
     if vs is not None:
-        return vs, None
+        return vs, None, None, None
 
     vb = obs_or_component.get("valueBoolean")
     if vb is not None:
-        return vb, None
+        return vb, None, None, None
 
     vr = obs_or_component.get("valueRange")
     if vr:
         low = vr.get("low", {}).get("value")
         high = vr.get("high", {}).get("value")
         if low is not None and high is not None:
-            return {"low": low, "high": high}, vr.get("low", {}).get("unit")
-        return low or high, None
+            low_q = vr.get("low", {})
+            return (
+                {"low": low, "high": high},
+                low_q.get("unit"),
+                low_q.get("code"),
+                low_q.get("system"),
+            )
+        for bound in ("low", "high"):
+            q = vr.get(bound, {})
+            if q.get("value") is not None:
+                return q["value"], q.get("unit"), q.get("code"), q.get("system")
 
-    return None, None
+    return None, None, None, None
 
 
 @trace_safe(name="ips_extract_observation")
@@ -231,28 +250,32 @@ def extract_observation(
     """
     obs_entries = _get_resources_with_entry(ips_bundle, "Observation")
 
-    candidates: list[tuple[str, dict, dict, Any, str | None]] = []
+    candidates: list[tuple[str, dict, dict, Any, str | None, str | None, str | None]] = []
 
     for obs, entry in obs_entries:
         effective = _get_effective_date(obs)
 
         if _has_code(obs, "code", system, code):
-            value, unit = _extract_obs_value(obs)
+            value, unit, unit_code, unit_system = _extract_obs_value(obs)
             if value is not None:
-                candidates.append((_parse_date_key(effective), obs, entry, value, unit))
+                candidates.append(
+                    (_parse_date_key(effective), obs, entry, value, unit, unit_code, unit_system)
+                )
             continue
 
         for component in obs.get("component", []):
             if _has_code(component, "code", system, code):
-                value, unit = _extract_obs_value(component)
+                value, unit, unit_code, unit_system = _extract_obs_value(component)
                 if value is not None:
-                    candidates.append((_parse_date_key(effective), obs, entry, value, unit))
+                    candidates.append(
+                        (_parse_date_key(effective), obs, entry, value, unit, unit_code, unit_system)
+                    )
 
     if not candidates:
         return ExtractionResult(found=False)
 
     candidates.sort(key=lambda x: x[0], reverse=True)
-    _, obs, entry, value, unit = candidates[0]
+    _, obs, entry, value, unit, unit_code, unit_system = candidates[0]
 
     return ExtractionResult(
         found=True,
@@ -261,6 +284,8 @@ def extract_observation(
         date=_get_effective_date(obs),
         fhir_reference=_resource_ref(obs, entry),
         resource_type="Observation",
+        unit_code=unit_code,
+        unit_system=unit_system,
     )
 
 
@@ -511,7 +536,9 @@ def extract_observation_concept(
     Coding-robust: tries code match first, then display-text fallback.
     """
     obs_entries = _get_resources_with_entry(ips_bundle, "Observation")
-    candidates: list[tuple[str, dict, dict, Any, str | None, str]] = []
+    candidates: list[
+        tuple[str, dict, dict, Any, str | None, str | None, str | None, str]
+    ] = []
 
     for obs, entry in obs_entries:
         effective = _get_effective_date(obs)
@@ -522,9 +549,12 @@ def extract_observation_concept(
             display_terms=display_terms,
         )
         if matched:
-            value, unit = _extract_obs_value(obs)
+            value, unit, unit_code, unit_system = _extract_obs_value(obs)
             if value is not None:
-                candidates.append((_parse_date_key(effective), obs, entry, value, unit, basis))
+                candidates.append(
+                    (_parse_date_key(effective), obs, entry, value, unit,
+                     unit_code, unit_system, basis)
+                )
             continue
 
         for component in obs.get("component", []):
@@ -534,15 +564,18 @@ def extract_observation_concept(
                 display_terms=display_terms,
             )
             if matched:
-                value, unit = _extract_obs_value(component)
+                value, unit, unit_code, unit_system = _extract_obs_value(component)
                 if value is not None:
-                    candidates.append((_parse_date_key(effective), obs, entry, value, unit, basis))
+                    candidates.append(
+                        (_parse_date_key(effective), obs, entry, value, unit,
+                         unit_code, unit_system, basis)
+                    )
 
     if not candidates:
         return ExtractionResult(found=False)
 
     candidates.sort(key=lambda x: x[0], reverse=True)
-    _, obs, entry, value, unit, basis = candidates[0]
+    _, obs, entry, value, unit, unit_code, unit_system, basis = candidates[0]
 
     return ExtractionResult(
         found=True,
@@ -552,6 +585,8 @@ def extract_observation_concept(
         fhir_reference=_resource_ref(obs, entry),
         resource_type="Observation",
         match_basis=basis,
+        unit_code=unit_code,
+        unit_system=unit_system,
     )
 
 

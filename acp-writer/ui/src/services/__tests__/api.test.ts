@@ -1,5 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { server } from "@app/mocks/server";
+import { advisoryFinding } from "@app/mocks/fixtures";
 import { describe, it, expect } from "vitest";
 import {
   createRun,
@@ -31,7 +32,12 @@ describe("api service", () => {
   });
 
   it("submitReview approve returns a completed run", async () => {
-    const run = await submitReview("run-review", { decision: "approve", reviewRound: 0, artifactRevision: "a".repeat(64) });
+    const run = await submitReview("run-review", {
+      decision: "approve",
+      reviewRound: 0,
+      artifactRevision: "a".repeat(64),
+      acknowledgedFindings: [advisoryFinding.id],
+    });
     expect(run.status).toBe("completed");
   });
 
@@ -47,7 +53,41 @@ describe("api service", () => {
     ["out-of-scope", "This run is not part of your current patient session."],
     ["csrf", "Your session could not validate this request. Reload the page and try again."],
     ["approval-stale", "This review has changed. Reload it before submitting again."],
+    ["artifact-invalid", "This plan has a structural problem and cannot be approved."],
+    ["findings-unacknowledged", "The review items changed. Reload and review them again."],
     ["session-required", "Launch the application from your EHR to start a session."],
+    ["destination-mismatch", "This plan is bound to a different EHR destination."],
+    ["destination-patient-missing", "The patient was not found in the destination EHR."],
+    [
+      "destination-patient-mismatch",
+      "The patient in the destination EHR does not match this plan.",
+    ],
+    [
+      "ehr-unreachable",
+      "The destination EHR could not be reached. The plan was not written.",
+    ],
+    [
+      "ehr-auth-failed",
+      "The destination EHR rejected this service's credentials. The plan was not written.",
+    ],
+    [
+      "ehr-auth-rejected",
+      "The destination EHR refused this request. The plan was not written.",
+    ],
+    ["ehr-rejected", "The destination EHR rejected the plan."],
+    [
+      "ehr-response-unreadable",
+      "The destination EHR returned a response that could not be read. The plan may need reconciliation.",
+    ],
+    [
+      "ehr-response-shape",
+      "The destination EHR returned an unexpected response. The plan may need reconciliation.",
+    ],
+    ["ehr-write-failed", "The plan was not written to the destination EHR."],
+    [
+      "ehr-write-unverified",
+      "The plan was written but could not be verified in the destination EHR.",
+    ],
   ])("renders %s errors readably", async (code, message) => {
     server.use(http.get("/api/v1/runs/forbidden", () => HttpResponse.json({detail:{error:code}}, {status:403})));
     await expect(getRunDetail("forbidden")).rejects.toThrow(message);

@@ -22,7 +22,33 @@ from acp_writer.planning_brief import (
     ConflictStatus,
 )
 from acp_writer.services.ai_transparency import ACP_EXT_BASE
-from acp_writer.validators.fhir_bundle_builder import AIAST_SECURITY, build_fhir_bundle
+from acp_writer.validators.fhir_bundle_builder import AIAST_SECURITY
+from acp_writer.validators.fhir_bundle_builder import build_fhir_bundle as _raw_build_fhir_bundle
+
+# Stand-alone runs match the patient on an identifier. Most builder tests are
+# about the plan resources, so they pass a realistic identifier by default and
+# the patient-specific tests below pick their own mode explicitly.
+_DEMOGRAPHICS = {
+    "id": "patient-1",
+    "reference": "Patient/patient-1",
+    "name": "Synthetic Patient",
+    "identifiers": [{"system": "http://hospital.example/mrn", "value": "MRN-1"}],
+}
+_DESTINATION_DEMOGRAPHICS = {
+    "id": "patient-1",
+    "reference": "Patient/patient-1",
+    "name": "Synthetic Patient",
+    "identifiers": [{"system": "http://hospital.example/mrn", "value": "MRN-1"}],
+}
+
+
+def build_fhir_bundle(brief, patient_demographics=None, **kwargs):
+    """Build a stand-alone bundle with an identifiable patient by default."""
+    if patient_demographics is None:
+        patient_demographics = _DEMOGRAPHICS
+    return _raw_build_fhir_bundle(
+        brief, patient_demographics=patient_demographics, **kwargs
+    )
 
 
 def _hypertension_brief() -> PlanningBrief:
@@ -128,9 +154,45 @@ class TestCarePlan:
         assert len(cp["goal"]) == 1
         assert len(cp["activity"]) == 3
 
+    def test_addresses_display_only_in_standalone_mode(self):
+        brief = _hypertension_brief()
+        brief.addressed_conditions = [
+            {"display": "Hypertension", "reference": "Condition/cond-1"},
+        ]
+        cp = _get_resources(build_fhir_bundle(brief), "CarePlan")[0]
+        assert cp["addresses"] == [{"display": "Hypertension"}]
+
+    def test_addresses_use_literal_reference_in_destination_mode(self):
+        brief = _hypertension_brief()
+        brief.addressed_conditions = [
+            {"display": "Hypertension", "reference": "Condition/cond-1"},
+        ]
+        bundle = _raw_build_fhir_bundle(
+            brief,
+            patient_demographics=_DESTINATION_DEMOGRAPHICS,
+            patient_in_destination=True,
+        )
+        cp = _get_resources(bundle, "CarePlan")[0]
+        assert cp["addresses"] == [
+            {"reference": "Condition/cond-1", "display": "Hypertension"},
+        ]
+
+    def test_addresses_fall_back_to_display_for_unusable_reference(self):
+        brief = _hypertension_brief()
+        brief.addressed_conditions = [
+            {"display": "Hypertension", "reference": "Condition/not a literal id"},
+        ]
+        bundle = _raw_build_fhir_bundle(
+            brief,
+            patient_demographics=_DESTINATION_DEMOGRAPHICS,
+            patient_in_destination=True,
+        )
+        cp = _get_resources(bundle, "CarePlan")[0]
+        assert cp["addresses"] == [{"display": "Hypertension"}]
+
 
 class TestPatientResource:
-    def test_patient_included_in_bundle(self):
+    def test_patient_included_in_standalone_bundle(self):
         bundle = build_fhir_bundle(_hypertension_brief())
         patients = _get_resources(bundle, "Patient")
         assert len(patients) == 1
@@ -160,10 +222,11 @@ class TestPatientResource:
         assert patient["birthDate"] == "1970-01-01"
         assert patient_entry["request"]["ifNoneExist"] == "identifier=http://hospital.example/mrn|MRN-12345"
 
-    def test_patient_without_demographics(self):
-        bundle = build_fhir_bundle(_hypertension_brief())
-        patient_entry = bundle["entry"][0]
-        assert "ifNoneExist" not in patient_entry["request"]
+    def test_patient_without_identifiers_builds_no_bundle(self):
+        bundle = _raw_build_fhir_bundle(
+            _hypertension_brief(), patient_demographics={"id": "patient-1"},
+        )
+        assert bundle["entry"] == []
 
     def test_all_subject_refs_use_patient_urn(self):
         bundle = build_fhir_bundle(_hypertension_brief())
@@ -173,6 +236,42 @@ class TestPatientResource:
             subject = resource.get("subject", {})
             if subject:
                 assert subject["reference"] == patient_urn
+
+    def test_destination_mode_has_no_patient_entry(self):
+        bundle = _raw_build_fhir_bundle(
+            _hypertension_brief(),
+            patient_demographics=_DESTINATION_DEMOGRAPHICS,
+            patient_in_destination=True,
+        )
+        assert _get_resources(bundle, "Patient") == []
+        for entry in bundle["entry"]:
+            resource = entry["resource"]
+            if entry["resource"]["resourceType"] == "Task":
+                assert resource["for"]["reference"] == "Patient/patient-1"
+            elif resource.get("subject"):
+                assert resource["subject"]["reference"] == "Patient/patient-1"
+        ai_prov = _bundle_level_prov(bundle)
+        assert "Patient/patient-1" not in {
+            item["reference"] for item in ai_prov["target"]
+        }
+
+    def test_destination_mode_without_usable_id_is_conditional_create(self):
+        demographics = {
+            "id": "bad id/with/slashes",
+            "identifiers": [{"system": "http://hospital.example/mrn", "value": "MRN-9"}],
+        }
+        bundle = _raw_build_fhir_bundle(
+            _hypertension_brief(),
+            patient_demographics=demographics,
+            patient_in_destination=True,
+        )
+        patients = _get_resources(bundle, "Patient")
+        assert len(patients) == 1
+        patient_entry = bundle["entry"][0]
+        assert patient_entry["request"]["ifNoneExist"] == (
+            "identifier=http://hospital.example/mrn|MRN-9"
+        )
+        assert patient_entry["fullUrl"].startswith("urn:uuid:")
 
 
 class TestGoals:
@@ -586,7 +685,10 @@ class TestNodeIntegration:
         from acp_writer.nodes.fhir_bundle_generator import fhir_bundle_generator
 
         brief = _hypertension_brief()
-        state = {"planning_brief": brief.model_dump(mode="json")}
+        state = {
+            "planning_brief": brief.model_dump(mode="json"),
+            "patient_demographics": _DEMOGRAPHICS,
+        }
         result = fhir_bundle_generator(state)
 
         assert result["fhir_bundle"]["type"] == "transaction"
@@ -619,7 +721,10 @@ class TestNodeIntegration:
         brief["conflicts"] = [
             {"description": "loose", "severity": "high", "sources": ["SYN-HTN-2026-001"]}
         ]
-        result = fhir_bundle_generator({"planning_brief": brief})
+        result = fhir_bundle_generator({
+            "planning_brief": brief,
+            "patient_demographics": _DEMOGRAPHICS,
+        })
         assert len(result["fhir_bundle"]["entry"]) > 0
         assert "fhir_generation_error" not in result
 

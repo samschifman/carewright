@@ -29,7 +29,7 @@ def deploy_models():
     for dmn_file in ["treatment-recommendation.dmn", "monitoring-plan.dmn"]:
         dmn_xml = load_dmn(dmn_file)
         r = client.post(
-            "/api/v1/decisions/models",
+            "/api/v1/decisions/models?source_cpg=CPG-A",
             content=dmn_xml,
             headers={"Content-Type": "application/xml"},
         )
@@ -49,7 +49,10 @@ def clear_models(monkeypatch):
     """Clear dynamic models between tests."""
     # Deployment validation is covered by test_dmn_validation.py. Keep the
     # broad integration suite independent of a running decision-service.
-    monkeypatch.setattr("acp_writer.api._validate_dmn_with_engine", lambda _: None)
+    monkeypatch.setattr(
+        "acp_writer.api._validate_dmn_with_engine",
+        lambda _: {"valid": True, "messages": []},
+    )
     _dynamic_models.clear()
     yield
     _dynamic_models.clear()
@@ -78,7 +81,7 @@ class TestDecisionModels:
     def test_deploy_model(self):
         dmn_xml = load_dmn("treatment-recommendation.dmn")
         r = client.post(
-            "/api/v1/decisions/models",
+            "/api/v1/decisions/models?source_cpg=CPG-A",
             content=dmn_xml,
             headers={"Content-Type": "application/xml"},
         )
@@ -112,7 +115,7 @@ class TestDecisionModels:
 
     def test_deploy_invalid_xml(self):
         r = client.post(
-            "/api/v1/decisions/models",
+            "/api/v1/decisions/models?source_cpg=CPG-A",
             content="not xml",
             headers={"Content-Type": "application/xml"},
         )
@@ -210,8 +213,18 @@ class TestCarePlanEndpoints:
         r = client.get("/api/v1/careplans/nonexistent")
         assert r.status_code == 404
 
-    def test_update_status_not_found(self):
+    def test_update_status_not_found(self, monkeypatch):
+        # Activation now requires a signed approval: without one the request is
+        # refused before the care plan is looked up, whether or not it exists.
+        monkeypatch.setenv("APPROVAL_SIGNING_KEY", "test-signing-key")
         r = client.put("/api/v1/careplans/nonexistent/status", json={"status": "active"})
+        assert r.status_code == 403
+        assert r.json()["detail"] == {"error": "approval-required"}
+        # The rejection branch still reports an unknown care plan as not found.
+        r = client.put(
+            "/api/v1/careplans/nonexistent/status",
+            json={"status": "entered-in-error", "reason": "synthetic"},
+        )
         assert r.status_code == 404
 
 

@@ -59,7 +59,7 @@ class TestDefaultReviewer:
     def test_defaults_when_no_env(self):
         r = default_reviewer()
         assert r.display == "Demo Clinician"
-        assert r.reference == "Practitioner/demo-clinician"
+        assert r.reference is None
         assert r.source == "config"
 
     def test_env_overrides(self, monkeypatch):
@@ -104,7 +104,7 @@ class TestReviewerFromPayload:
         # display given, reference omitted -> keep the config default reference.
         r = reviewer_from_payload({"display": "Dr. Bob"})
         assert r.display == "Dr. Bob"
-        assert r.reference == "Practitioner/demo-clinician"
+        assert r.reference is None
 
     def test_legacy_clinician_shortcut(self):
         # Callers translate a bare clinician string into {"display": ...}.

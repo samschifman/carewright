@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Card,
   CardBody,
@@ -11,13 +12,16 @@ import {
 import { RunningIcon } from "@patternfly/react-icons";
 import type { PlanActivity } from "@app/api/models";
 import { AutomationSection } from "./AutomationSection";
+import { ProvenanceSources } from "./ProvenanceSources";
 import { provenanceListStyle } from "./provenanceStyle";
 
 interface ActivityCardProps {
   activity: PlanActivity;
+  highlightProvenance?: boolean;
 }
 
-export function ActivityCard({ activity }: ActivityCardProps) {
+export function ActivityCard({ activity, highlightProvenance = false }: ActivityCardProps) {
+  const [provenanceOpen, setProvenanceOpen] = useState(highlightProvenance);
   const dosing = [activity.dose, activity.route, activity.frequency]
     .filter(Boolean)
     .join(" · ");
@@ -26,6 +30,8 @@ export function ActivityCard({ activity }: ActivityCardProps) {
     activity.specialty ||
     activity.sourceCpg ||
     activity.sourceRecommendationId ||
+    activity.sourceGuideline ||
+    activity.sourceRecommendations?.length ||
     activity.clinicalRationale;
   const automations = activity.automations ?? [];
 
@@ -40,7 +46,12 @@ export function ActivityCard({ activity }: ActivityCardProps) {
       {hasProvenance || automations.length > 0 ? (
         <CardBody>
           {!hasProvenance && activity.detail && <p>{activity.detail}</p>}
-          {hasProvenance && <ExpandableSection toggleText="Provenance" isIndented>
+          {hasProvenance && <ExpandableSection
+            toggleText="Provenance"
+            isIndented
+            isExpanded={provenanceOpen}
+            onToggle={(_event, expanded) => setProvenanceOpen(expanded)}
+          >
             <DescriptionList isHorizontal isCompact style={provenanceListStyle}>
               {dosing && (
                 <DescriptionListGroup>
@@ -66,6 +77,7 @@ export function ActivityCard({ activity }: ActivityCardProps) {
                   <DescriptionListDescription>{activity.sourceRecommendationId}</DescriptionListDescription>
                 </DescriptionListGroup>
               )}
+              <ProvenanceSources item={activity} />
               {activity.clinicalRationale && (
                 <DescriptionListGroup>
                   <DescriptionListTerm>Clinical rationale</DescriptionListTerm>

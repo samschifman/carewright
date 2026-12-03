@@ -258,6 +258,25 @@ def map_to_run_detail(instance: dict) -> dict[str, Any]:
     warnings = []
     if data.get("notificationWarning"):
         warnings.append({"type": "notification", "message": data["notificationWarning"]})
+    notification = data.get("notificationResult")
+    notification_errors = (
+        notification.get("errors") if isinstance(notification, dict) else None
+    )
+    if notification_errors:
+        codes = []
+        for error in notification_errors:
+            if not isinstance(error, dict):
+                continue
+            kind = error.get("type") or error.get("kind") or "artifact"
+            code = error.get("error") or error.get("code") or "unknown"
+            codes.append(f"{kind}:{code}")
+        warnings.append({
+            "type": "notification",
+            "message": (
+                f"The care plan writer rejected {len(notification_errors)} "
+                f"delivered artifact(s): {', '.join(codes)}"
+            ),
+        })
     if warnings:
         detail["warnings"] = warnings
 

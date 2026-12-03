@@ -12,6 +12,8 @@ from typing import Any
 from cpg_contracts.approvals import artifact_revision, normalize_ref
 from cpg_contracts.artifact_store import ArtifactStore
 from cpg_contracts.tracing import trace_safe
+from acp_writer.citations import cited_ids
+from acp_writer.review_findings import collect_findings
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +60,59 @@ def _format_brief_goal_target(
     return measure
 
 
+def _page_range(start, end) -> str | None:
+    if start is None:
+        return None
+    if end is not None and end != start:
+        return f"pp. {start}-{end}"
+    return f"p. {start}"
+
+
+def _source_views(entry: dict, sources: dict | None) -> dict:
+    """Resolve the item's cited guideline + recommendations from the brief's sources."""
+    sources = sources or {}
+    ids = cited_ids(entry)
+    views: dict = {}
+    if ids:
+        views["sourceRecommendationIds"] = ids
+    cpg_id = entry.get("source_cpg") or entry.get("source_cpg_id")
+    if cpg_id:
+        guideline = next(
+            (g for g in sources.get("guidelines") or []
+             if isinstance(g, dict) and g.get("cpg_id") == cpg_id),
+            None,
+        )
+        views["sourceGuideline"] = {
+            "cpgId": cpg_id,
+            **({"title": guideline["title"]} if guideline and guideline.get("title") else {}),
+            **({"version": guideline["version"]} if guideline and guideline.get("version") else {}),
+        }
+    by_id = {
+        str(rec.get("id")): rec
+        for rec in sources.get("recommendations") or []
+        if isinstance(rec, dict) and rec.get("id")
+    }
+    recommendations = []
+    for rec_id in ids:
+        recommendation = by_id.get(rec_id)
+        if not recommendation:
+            continue
+        recommendations.append({
+            "id": rec_id,
+            "title": recommendation.get("title"),
+            "section": recommendation.get("section"),
+            "pages": _page_range(
+                recommendation.get("page_start"), recommendation.get("page_end"),
+            ),
+            "text": recommendation.get("content"),
+        })
+    if recommendations:
+        views["sourceRecommendations"] = recommendations
+    return views
+
+
 @trace_safe(name="plan_goal_from_entry")
-def plan_goal_from_entry(entry: dict, idx: int) -> dict:
+def plan_goal_from_entry(entry: dict, idx: int, sources: dict | None = None) -> dict:
     """Map a planning-brief goal dict → the BFF ``PlanGoal`` shape.
 
     The brief has no id; assign an index-based id (``g{idx}``) — the UI uses it
@@ -79,11 +132,12 @@ def plan_goal_from_entry(entry: dict, idx: int) -> dict:
         pg["sourceCpgId"] = entry["source_cpg"]
     if entry.get("source_recommendation_id"):
         pg["sourceRecommendationId"] = entry["source_recommendation_id"]
+    pg.update(_source_views(entry, sources))
     return pg
 
 
 @trace_safe(name="plan_activity_from_entry")
-def plan_activity_from_entry(entry: dict, idx: int) -> dict:
+def plan_activity_from_entry(entry: dict, idx: int, sources: dict | None = None) -> dict:
     """Map a planning-brief activity dict → the BFF ``PlanActivity`` shape.
 
     The brief has no id; assign an index-based id (``a{idx}``). snake_case →
@@ -114,6 +168,7 @@ def plan_activity_from_entry(entry: dict, idx: int) -> dict:
     ]
     if automations:
         pa["automations"] = automations
+    pa.update(_source_views(entry, sources))
     return pa
 
 
@@ -204,14 +259,43 @@ def _to_coded_items(codes: list | None) -> list[dict]:
     items = []
     for c in codes:
         if isinstance(c, dict):
-            items.append({
+            item = {
                 "display": c.get("display", c.get("name", str(c.get("code", "")))),
                 "code": c.get("code", ""),
                 "system": c.get("system", ""),
-            })
+            }
+            if c.get("criticality") is not None:
+                item["criticality"] = c.get("criticality")
+            if c.get("reactions") is not None:
+                item["reactions"] = list(c.get("reactions") or [])
+            items.append(item)
         elif isinstance(c, str):
             items.append({"display": c})
     return items
+
+
+def _safety_review_from_brief(brief: dict) -> dict:
+    """Join the brief's recorded allergies to the composer's assessments."""
+    assessments = {
+        entry.get("allergy_id"): entry
+        for entry in brief.get("allergy_assessments") or []
+        if isinstance(entry, dict)
+    }
+    allergies = []
+    for allergy in brief.get("patient_allergies") or []:
+        if not isinstance(allergy, dict):
+            continue
+        assessment = assessments.get(allergy.get("id")) or {}
+        allergies.append({
+            "id": allergy.get("id"),
+            "display": allergy.get("display"),
+            "criticality": allergy.get("criticality"),
+            "reactions": list(allergy.get("reactions") or []),
+            "assessment": assessment.get("assessment"),
+            "rationale": assessment.get("rationale"),
+            "affectedActivityIds": list(assessment.get("affected_activity_ids") or []),
+        })
+    return {"allergies": allergies}
 
 
 @trace_safe(name="enrich_run_detail")
@@ -230,6 +314,8 @@ def enrich_run_detail(
         return detail
 
     first_error: dict[str, str] | None = None
+    resolved_bundle: dict | None = None
+    unavailable: list[str] = []
     store = phi_store or artifacts_store
 
     def _record_error(step_key: str, message: str) -> None:
@@ -246,6 +332,7 @@ def enrich_run_detail(
             "birthDate": demographics.get("birth_date", ""),
             "gender": demographics.get("gender", ""),
             "patientReference": patient_raw.get("patient_reference", ""),
+            "allergyStatus": demographics.get("allergy_status"),
             "conditions": _to_coded_items(patient_raw.get("condition_codes")),
             "medications": _to_coded_items(patient_raw.get("medication_codes")),
             "allergies": _to_coded_items(patient_raw.get("allergy_codes")),
@@ -268,26 +355,33 @@ def enrich_run_detail(
     if "error" in composer_raw:
         _record_error("compose_plan", str(composer_raw["error"]))
     elif composer_raw:
-        brief = composer_raw
         ref = composer_raw.get("planning_brief_ref")
-        if ref and phi_store:
-            resolved = _fetch_ref(phi_store, ref)
-            if resolved:
-                brief = resolved
-        planning_brief = brief.get("planning_brief", brief)
+        if ref:
+            resolved = _fetch_ref(phi_store, ref) if phi_store else None
+            if resolved is None:
+                unavailable.append("planning-brief")
+                planning_brief = None
+            else:
+                planning_brief = resolved.get("planning_brief", resolved)
+        else:
+            planning_brief = composer_raw.get("planning_brief", composer_raw)
 
     # --- FHIR generation → CarePlanView ---
     fhir_gen_raw = wd.get("fhirGenData") or {}
     if "error" in fhir_gen_raw:
         _record_error("generate_bundle", str(fhir_gen_raw["error"]))
     elif fhir_gen_raw:
-        bundle = fhir_gen_raw
         ref = fhir_gen_raw.get("fhir_bundle_ref")
-        if ref and phi_store:
-            resolved = _fetch_ref(phi_store, ref)
-            if resolved:
-                bundle = resolved
-        fhir_bundle = bundle.get("fhir_bundle", bundle)
+        if ref:
+            resolved = _fetch_ref(phi_store, ref) if phi_store else None
+            if resolved is None:
+                unavailable.append("care-plan-bundle")
+                fhir_bundle = None
+            else:
+                fhir_bundle = resolved.get("fhir_bundle", resolved)
+        else:
+            fhir_bundle = fhir_gen_raw.get("fhir_bundle", fhir_gen_raw)
+        resolved_bundle = fhir_bundle if isinstance(fhir_bundle, dict) else None
         if isinstance(fhir_bundle, dict) and fhir_bundle.get("resourceType") == "Bundle":
             detail["artifactRevision"] = artifact_revision(fhir_bundle)
             if ref:
@@ -299,12 +393,12 @@ def enrich_run_detail(
         care_plan_view: dict[str, Any] = {"fhirBundle": fhir_bundle}
         if planning_brief and isinstance(planning_brief, dict):
             care_plan_view["goals"] = [
-                plan_goal_from_entry(g, i)
+                plan_goal_from_entry(g, i, planning_brief.get("sources") or {})
                 for i, g in enumerate(planning_brief.get("goals", []))
                 if isinstance(g, dict)
             ]
             care_plan_view["activities"] = [
-                plan_activity_from_entry(a, i)
+                plan_activity_from_entry(a, i, planning_brief.get("sources") or {})
                 for i, a in enumerate(planning_brief.get("activities", []))
                 if isinstance(a, dict)
             ]
@@ -320,16 +414,107 @@ def enrich_run_detail(
                 for c in planning_brief.get("conflicts", [])
                 if isinstance(c, dict)
             ]
+            care_plan_view["safetyReview"] = _safety_review_from_brief(planning_brief)
         detail["carePlan"] = care_plan_view
+
+    # --- Decision inputs (from the brief's audit trail) ---
+    if isinstance(planning_brief, dict):
+        audit_trail = planning_brief.get("dmn_audit_trail")
+        if isinstance(audit_trail, list):
+            detail["decisions"] = [
+                _decision_view(entry)
+                for entry in audit_trail
+                if isinstance(entry, dict)
+            ]
 
     # --- Write result ---
     write_raw = wd.get("writeResult") or {}
+    write_failure = None
     if "error" in write_raw:
         _record_error("write_fhir", str(write_raw["error"]))
     elif write_raw:
         detail["careplanId"] = write_raw.get("careplan_id")
+        delivery_status = write_raw.get("delivery_status")
+        verification = write_raw.get("verification") or {}
+        skipped = delivery_status == "skipped" and write_raw.get("reason") == "no-action"
+        if delivery_status and delivery_status != "delivered" and not skipped:
+            detail["status"] = "failed"
+            write_failure = write_raw.get("delivery_error") or "ehr-write-failed"
+        elif delivery_status == "delivered" and verification.get("status") != "verified":
+            detail["status"] = "failed"
+            write_failure = "ehr-write-unverified"
 
     if first_error:
         detail["error"] = first_error
+    elif write_failure:
+        detail["error"] = {"stepKey": "write_fhir", "message": write_failure}
+
+    selection = None
+    if isinstance(planning_brief, dict):
+        selection = planning_brief.get("guideline_selection")
+    if not selection:
+        guideline_data = wd.get("guidelineData")
+        if isinstance(guideline_data, dict):
+            selection = guideline_data.get("guideline_selection")
+    if isinstance(selection, dict):
+        detail["guidelineSelection"] = {
+            "applied": [
+                {
+                    "cpgId": entry.get("cpg_id"),
+                    "title": entry.get("title"),
+                    "version": entry.get("version"),
+                    "matchBasis": (entry.get("match") or {}).get("basis"),
+                    "matchedCondition": (entry.get("match") or {}).get("display"),
+                }
+                for entry in selection.get("applied") or []
+                if isinstance(entry, dict)
+            ],
+            "notApplied": [
+                {
+                    "cpgId": entry.get("cpg_id"),
+                    "title": entry.get("title"),
+                    "reason": entry.get("reason"),
+                }
+                for entry in selection.get("not_applied") or []
+                if isinstance(entry, dict)
+            ],
+        }
+
+    detail["reviewFindings"] = collect_findings(
+        bundle=resolved_bundle,
+        brief=planning_brief if isinstance(planning_brief, dict) else None,
+        workflow_data=wd,
+        unavailable_artifacts=unavailable,
+    )
 
     return detail
+
+
+def _decision_view(entry: dict) -> dict:
+    """Map one DMN audit entry to the review-gate decision view."""
+    inputs = entry.get("inputs") if isinstance(entry.get("inputs"), dict) else {}
+    resolution = (
+        entry.get("input_resolution")
+        if isinstance(entry.get("input_resolution"), dict) else {}
+    )
+    names = list(resolution)
+    names.extend(name for name in inputs if name not in resolution)
+    views = []
+    for name in names:
+        audit = resolution.get(name) if isinstance(resolution.get(name), dict) else {}
+        views.append({
+            "name": name,
+            "value": inputs.get(name),
+            "sourceValue": audit.get("source_value"),
+            "sourceUnit": audit.get("source_unit"),
+            "expectedUnit": audit.get("expected_unit"),
+            "unitStatus": audit.get("unit_status"),
+        })
+    return {
+        "modelId": entry.get("model_id"),
+        "modelName": entry.get("model_name"),
+        "sourceCpg": entry.get("source_cpg"),
+        "status": "failed" if entry.get("error") else "evaluated",
+        "inputs": views,
+        "outputs": entry.get("outputs") if isinstance(entry.get("outputs"), dict) else {},
+    }

@@ -63,6 +63,9 @@ func browserSecurityEnvironment(owner client.Object) []corev1.EnvVar {
 				origin = smart.PublicOrigin
 			}
 			values["SMART_ISS_ALLOWLIST"] = strings.Join(smart.IssAllowlist, ",")
+			if len(smart.WriteTargetIssuers) > 0 {
+				values["ACP_WRITE_TARGET_ISSUERS"] = strings.Join(smart.WriteTargetIssuers, ",")
+			}
 			if smart.RedirectURI != "" {
 				values["SMART_REDIRECT_URI"] = smart.RedirectURI
 			}

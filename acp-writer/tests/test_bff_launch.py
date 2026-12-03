@@ -79,6 +79,31 @@ def begin(browser):
     return browser.server.authorize(response.headers['location'])
 
 
+def test_write_mode_follows_the_configured_write_targets(monkeypatch):
+    monkeypatch.setattr(bff, 'ACP_WRITE_TARGET_ISSUERS', '')
+    monkeypatch.setattr(bff, 'ACP_ALLOW_PATIENT_IMPORT', False)
+    assert bff._write_mode('') == 'standalone'
+    assert bff._write_mode('https://ehr.example/fhir/R4') == 'blocked'
+
+    monkeypatch.setattr(bff, 'ACP_WRITE_TARGET_ISSUERS', 'https://ehr.example/fhir/R4/')
+    assert bff._write_mode('https://ehr.example/fhir/R4') == 'destination'
+    assert bff._write_mode('https://other.example/fhir/R4') == 'blocked'
+
+    monkeypatch.setattr(bff, 'ACP_ALLOW_PATIENT_IMPORT', True)
+    assert bff._write_mode('https://other.example/fhir/R4') == 'import'
+    assert bff._write_mode('') == 'standalone'
+
+
+def test_the_patient_import_flag_is_logged_when_set(monkeypatch, caplog):
+    monkeypatch.setattr(bff, 'ACP_ALLOW_PATIENT_IMPORT', False)
+    bff.log_write_policy()
+    assert 'ACP_ALLOW_PATIENT_IMPORT' not in caplog.text
+
+    monkeypatch.setattr(bff, 'ACP_ALLOW_PATIENT_IMPORT', True)
+    bff.log_write_policy()
+    assert 'ACP_ALLOW_PATIENT_IMPORT' in caplog.text
+
+
 def callback(browser, code, state):
     return browser.get('/api/v1/launch/callback', params={'code': code, 'state': state})
 

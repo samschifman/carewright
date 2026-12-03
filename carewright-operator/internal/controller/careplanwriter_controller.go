@@ -20,6 +20,7 @@ import (
 	"context"
 	"maps"
 	"strconv"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -28,6 +29,7 @@ import (
 	meta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -40,8 +42,14 @@ import (
 // CarePlanWriterReconciler reconciles a CarePlanWriter object
 type CarePlanWriterReconciler struct {
 	client.Client
-	Scheme *runtime.Scheme
+	Scheme   *runtime.Scheme
+	Recorder record.EventRecorder
 }
+
+const (
+	writeTargetConditionType   = "WriteTargetConfigured"
+	noWriteTargetIssuersReason = "NoWriteTargetIssuers"
+)
 
 // +kubebuilder:rbac:groups=apps.carewright.io,resources=careplanwriters,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps.carewright.io,resources=careplanwriters/status,verbs=get;update;patch
@@ -51,6 +59,7 @@ type CarePlanWriterReconciler struct {
 // +kubebuilder:rbac:groups=aistor.min.io,resources=objectstores,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps;secrets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups=agents.x-k8s.io,resources=sandboxes,verbs=get;list;watch
@@ -150,6 +159,8 @@ func (r *CarePlanWriterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	setPipelineReadyCondition(&writer.Status.Conditions, writer.Generation, summary, workflow)
 	exposure.Ready = exposure.Ready && bff.Ready
 	setUIExposureCondition(&writer.Status.Conditions, writer.Generation, exposure)
+	setWriteTargetCondition(&writer.Status.Conditions, writer.Generation, writer.Spec.Smart)
+	r.warnNoWriteTarget(&writer, before.Status.Conditions)
 	if err := r.Status().Patch(ctx, &writer, client.MergeFrom(before)); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -162,8 +173,48 @@ func (r *CarePlanWriterReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	return ctrl.Result{}, nil
 }
 
+func setWriteTargetCondition(conditions *[]metav1.Condition, generation int64, smart *appsv1alpha1.SmartClientSpec) {
+	if smart == nil {
+		meta.RemoveStatusCondition(conditions, writeTargetConditionType)
+		return
+	}
+	condition := metav1.Condition{
+		Type:               writeTargetConditionType,
+		Status:             metav1.ConditionTrue,
+		ObservedGeneration: generation,
+		Reason:             "WriteTargetIssuersSet",
+		Message:            "SMART write-target issuers are configured for the BFF and fhir-server",
+	}
+	if len(smart.WriteTargetIssuers) == 0 {
+		condition.Status = metav1.ConditionFalse
+		condition.Reason = "NoWriteTargetIssuers"
+		condition.Message = "spec.smart is configured without spec.smart.writeTargetIssuers; SMART approvals will be refused until it is set"
+	}
+	meta.SetStatusCondition(conditions, condition)
+}
+
+// warnNoWriteTarget emits the NoWriteTargetIssuers warning only when the
+// WriteTargetConfigured condition has just transitioned to False, so repeated
+// reconciles do not spam the API server.
+func (r *CarePlanWriterReconciler) warnNoWriteTarget(writer *appsv1alpha1.CarePlanWriter, before []metav1.Condition) {
+	if r.Recorder == nil {
+		return
+	}
+	current := meta.FindStatusCondition(writer.Status.Conditions, writeTargetConditionType)
+	if current == nil || current.Status != metav1.ConditionFalse || current.Reason != noWriteTargetIssuersReason {
+		return
+	}
+	previous := meta.FindStatusCondition(before, writeTargetConditionType)
+	if previous != nil && previous.Status == metav1.ConditionFalse && previous.Reason == noWriteTargetIssuersReason {
+		return
+	}
+	r.Recorder.Eventf(writer, corev1.EventTypeWarning, noWriteTargetIssuersReason,
+		"spec.smart is configured without spec.smart.writeTargetIssuers; SMART approvals will be refused until it is set")
+}
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *CarePlanWriterReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	r.Recorder = mgr.GetEventRecorderFor("careplanwriter")
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&appsv1alpha1.CarePlanWriter{}).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, object client.Object) []reconcile.Request {
@@ -239,6 +290,9 @@ func carePlanWriterComponents(writer *appsv1alpha1.CarePlanWriter, endpoints map
 	}
 
 	fhirEnv := pythonEnv(writer.Spec.FHIRServer)
+	if smart := writer.Spec.Smart; smart != nil {
+		setIfNotEmpty(fhirEnv, "ACP_WRITE_TARGET_ISSUERS", strings.Join(smart.WriteTargetIssuers, ","))
+	}
 	fhirProvider := ""
 	var fhirRegistration *appsv1alpha1.SandboxProviderRegistration
 	var fhirTargetAccess []appsv1alpha1.SandboxNetworkAccessSpec

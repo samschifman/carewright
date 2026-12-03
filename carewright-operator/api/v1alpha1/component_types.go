@@ -229,6 +229,12 @@ type SmartClientSpec struct {
 	Credentials *SecretSourceSpec `json:"credentials,omitempty"`
 	// +optional
 	IssAllowlist []string `json:"issAllowlist,omitempty"`
+	// WriteTargetIssuers lists the SMART issuers whose patient ids are valid in
+	// the configured FHIR target. Both the BFF and the fhir-server receive the
+	// same value as ACP_WRITE_TARGET_ISSUERS. Leave empty when no SMART issuer
+	// writes to the FHIR target; the write gate then refuses SMART approvals.
+	// +optional
+	WriteTargetIssuers []string `json:"writeTargetIssuers,omitempty"`
 	// +optional
 	RedirectURI string `json:"redirectURI,omitempty"`
 	// +optional

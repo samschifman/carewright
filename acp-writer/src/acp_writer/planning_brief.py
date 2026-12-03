@@ -36,12 +36,14 @@ class DMNAuditEntry(BaseModel):
 
     model_id: str
     model_name: str
+    source_cpg: str | None = None
     inputs: dict[str, Any]
     outputs: dict[str, Any]
     fhir_references: list[str] = Field(
         default_factory=list,
         description="FHIR resource references used as input sources",
     )
+    input_resolution: dict[str, Any] = Field(default_factory=dict)
     timestamp: datetime
     error: str | None = None
     error_status: int | None = None
@@ -499,6 +501,76 @@ class ReviewStatus(str, Enum):
     FLAGGED = "flagged"
 
 
+class AllergyAssessment(BaseModel):
+    """The composer's safety assessment for one recorded allergy.
+
+    Code never judges the clinical relationship; it only checks the bookkeeping
+    (one assessment per allergy, referenced activity ids exist).
+    """
+
+    allergy_id: str
+    assessment: str
+    rationale: str = ""
+    affected_activity_ids: list[str] = Field(default_factory=list)
+
+
+ALLERGY_ASSESSMENT_VALUES = frozenset({"no-conflict", "conflict", "uncertain"})
+
+
+def allergy_bookkeeping_errors(brief: dict, allergy_ids: list[str]) -> list[str]:
+    """Checkbook only: one assessment per allergy and existing activity ids.
+
+    Code never judges whether an activity actually conflicts with an allergy.
+    Shared by the reviewer's schema gate and the finalizer's seal so the same
+    rule holds on every path that produces a brief.
+    """
+    errors: list[str] = []
+    assessments = brief.get("allergy_assessments") or []
+    if not isinstance(assessments, list):
+        return ["allergy_assessments must be a list."]
+    activity_ids = {
+        activity.get("id")
+        for activity in brief.get("activities") or []
+        if isinstance(activity, dict) and activity.get("id")
+    }
+    counts: dict[str, int] = {}
+    for index, entry in enumerate(assessments):
+        if not isinstance(entry, dict):
+            errors.append(f"allergy_assessments[{index}] must be an object.")
+            continue
+        allergy_id = entry.get("allergy_id")
+        if not allergy_id:
+            errors.append(f"allergy_assessments[{index}] is missing its allergy id.")
+            continue
+        counts[allergy_id] = counts.get(allergy_id, 0) + 1
+        if allergy_id not in allergy_ids:
+            errors.append(f"allergy_assessments[{index}] references an unknown allergy id.")
+        if entry.get("assessment") not in ALLERGY_ASSESSMENT_VALUES:
+            errors.append(f"allergy_assessments[{index}] has an invalid assessment value.")
+        for activity_id in entry.get("affected_activity_ids") or []:
+            if activity_id not in activity_ids:
+                errors.append(
+                    f"allergy_assessments[{index}] references an unknown activity id."
+                )
+    for allergy_id in allergy_ids:
+        count = counts.get(allergy_id, 0)
+        if count == 0:
+            errors.append("A recorded allergy has no assessment.")
+        elif count > 1:
+            errors.append("A recorded allergy has more than one assessment.")
+    return errors
+
+
+def allergy_gaps(brief: dict, allergy_ids: list[str]) -> list[str]:
+    """Allergy ids with no assessment on the final brief, in input order."""
+    assessed = {
+        entry.get("allergy_id")
+        for entry in brief.get("allergy_assessments") or []
+        if isinstance(entry, dict)
+    }
+    return [allergy_id for allergy_id in allergy_ids if allergy_id not in assessed]
+
+
 class PlanningBrief(BaseModel):
     """The formal contract between Phase 1 (clinical reasoning) and
     Phase 2 (deterministic FHIR generation)."""
@@ -512,6 +584,13 @@ class PlanningBrief(BaseModel):
     revision_history: list[RevisionRound] = Field(default_factory=list)
     review_status: ReviewStatus = ReviewStatus.PENDING
     review_feedback: str | None = None
+    automated_review: dict[str, Any] | None = None
+    no_action_reason: str | None = None
+    guideline_selection: dict[str, Any] = Field(default_factory=dict)
+    addressed_conditions: list[dict[str, Any]] = Field(default_factory=list)
+    allergy_assessments: list[AllergyAssessment] = Field(default_factory=list)
+    patient_allergies: list[dict[str, Any]] = Field(default_factory=list)
+    sources: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="before")
     @classmethod

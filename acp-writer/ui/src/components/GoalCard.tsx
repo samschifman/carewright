@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   Card,
   CardBody,
@@ -9,17 +10,35 @@ import {
   ExpandableSection,
 } from "@patternfly/react-core";
 import type { PlanGoal } from "@app/api/models";
+import { ProvenanceSources } from "./ProvenanceSources";
 import { provenanceListStyle } from "./provenanceStyle";
 
-export function GoalCard({ goal }: { goal: PlanGoal }) {
+export function GoalCard({
+  goal,
+  highlightProvenance = false,
+}: {
+  goal: PlanGoal;
+  highlightProvenance?: boolean;
+}) {
+  const [provenanceOpen, setProvenanceOpen] = useState(highlightProvenance);
   const hasProvenance =
-    goal.rationale || goal.target || goal.sourceCpgId || goal.sourceRecommendationId;
+    goal.rationale ||
+    goal.target ||
+    goal.sourceCpgId ||
+    goal.sourceRecommendationId ||
+    goal.sourceGuideline ||
+    goal.sourceRecommendations?.length;
   return (
     <Card isCompact>
       <CardTitle>{goal.description}</CardTitle>
       {hasProvenance && (
         <CardBody>
-          <ExpandableSection toggleText="Provenance" isIndented>
+          <ExpandableSection
+            toggleText="Provenance"
+            isIndented
+            isExpanded={provenanceOpen}
+            onToggle={(_event, expanded) => setProvenanceOpen(expanded)}
+          >
             <DescriptionList isHorizontal isCompact style={provenanceListStyle}>
               {goal.target && (
                 <DescriptionListGroup>
@@ -45,6 +64,7 @@ export function GoalCard({ goal }: { goal: PlanGoal }) {
                   <DescriptionListDescription>{goal.sourceRecommendationId}</DescriptionListDescription>
                 </DescriptionListGroup>
               )}
+              <ProvenanceSources item={goal} />
             </DescriptionList>
           </ExpandableSection>
         </CardBody>

@@ -12,6 +12,7 @@ from acp_writer.nodes.guideline_resolver import (
     _build_dependency_graph,
     _condition_matches_scope,
     guideline_resolver,
+    match_condition_to_scope,
 )
 from acp_writer.store.embedding import FakeEmbeddingProvider
 from cpg_contracts import CPGMetadata, DecisionModelSummary, DecisionVariable
@@ -20,6 +21,7 @@ PROJECT_ROOT = Path(__file__).parent.parent.parent
 FIXTURES = PROJECT_ROOT / "shared" / "tests" / "fixtures"
 DATA_DIR = PROJECT_ROOT / "mock-EHR" / "data"
 DMN_DIR = Path(__file__).parent / "fixtures" / "dmn"
+GUIDELINE_FIXTURES = Path(__file__).parent / "fixtures" / "guidelines"
 
 
 def _load_sample_metadata() -> CPGMetadata:
@@ -27,10 +29,17 @@ def _load_sample_metadata() -> CPGMetadata:
     return CPGMetadata.model_validate(data["metadata"])
 
 
-def _deploy_dmn(name: str):
+def _load_guideline_fixture(name: str) -> CPGMetadata:
+    return CPGMetadata.model_validate(
+        json.loads((GUIDELINE_FIXTURES / name).read_text())
+    )
+
+
+def _deploy_dmn(name: str, source_cpg: str = "SYN-HTN-2026-001"):
     from acp_writer.api import _parse_dmn_metadata
     dmn_xml = (DMN_DIR / name).read_text()
     summary = _parse_dmn_metadata(dmn_xml)
+    summary.source_cpg = source_cpg
     return summary.model_dump(mode="json")
 
 
@@ -72,7 +81,51 @@ class TestConditionMatchesScope:
 
     def test_none_scope_matches_all(self):
         codes = [{"system": "http://snomed.info/sct", "code": "12345"}]
-        assert _condition_matches_scope(codes, None)
+        assert not _condition_matches_scope(codes, None)
+
+    def test_none_scope_has_no_match_record(self):
+        codes = [{"system": "http://snomed.info/sct", "code": "12345", "display": "Anything"}]
+        assert match_condition_to_scope(codes, None) is None
+
+    def test_a_word_inside_a_longer_word_does_not_match(self):
+        codes = [{
+            "system": "urn:synthetic", "code": "1",
+            "display": "Type 2 diabetes mellitus",
+        }]
+        assert not _condition_matches_scope(
+            codes, "Adults with prototype 2 diabetes mellitus",
+        )
+
+    def test_a_shared_function_word_does_not_match(self):
+        codes = [{
+            "system": "urn:synthetic", "code": "1",
+            "display": "Living with diabetes",
+        }]
+        assert not _condition_matches_scope(
+            codes, "Adults with essential hypertension",
+        )
+
+    def test_a_semantic_tag_is_removed_before_matching(self):
+        codes = [{
+            "system": "urn:synthetic", "code": "1",
+            "display": "Essential hypertension (disorder)",
+        }]
+        match = match_condition_to_scope(
+            codes, "Adults (age 18+) with essential hypertension",
+        )
+        assert match is not None
+        assert match["display"] == "Essential hypertension (disorder)"
+        assert match["basis"] == "display-tokens"
+
+    def test_a_display_with_no_significant_token_never_matches(self):
+        codes = [{"system": "urn:synthetic", "code": "1", "display": "with the"}]
+        assert not _condition_matches_scope(codes, "Adults with the condition")
+
+    def test_exclusion_marker_is_recorded_on_the_match(self):
+        codes = [{"system": "urn:synthetic", "code": "1", "display": "Essential hypertension"}]
+        match = match_condition_to_scope(codes, "Adults without essential hypertension")
+        assert match is not None
+        assert match["excluded"] is True
 
     def test_empty_codes(self):
         assert not _condition_matches_scope([], "Adults with hypertension")
@@ -135,6 +188,10 @@ class TestGuidelineResolver:
 
         assert len(result["applicable_cpgs"]) == 1
         assert result["applicable_cpgs"][0]["cpg_id"] == "SYN-HTN-2026-001"
+        assert result["applicable_cpgs"][0]["match"]["basis"] == "display-tokens"
+        assert result["guideline_selection"]["applied"][0]["match"]["display"] == (
+            "Essential hypertension"
+        )
         assert len(result["applicable_dmn_models"]) == 2
         assert len(result["dmn_dependency_graph"]) >= 1
 
@@ -150,6 +207,84 @@ class TestGuidelineResolver:
         result = _resolve(state)
         assert result["applicable_cpgs"] == []
         assert result["applicable_dmn_models"] == []
+        assert result["guideline_selection"]["not_applied"] == [{
+            "cpg_id": "SYN-HTN-2026-001",
+            "title": metadata.title,
+            "reason": "no-matching-condition",
+        }]
+
+    def test_decoy_guideline_is_not_selected(self):
+        api_module._guidelines_store.register(_load_guideline_fixture("decoy-metadata.json"))
+        state = {
+            "condition_codes": [{
+                "system": "http://snomed.info/sct",
+                "code": "59621000",
+                "display": "Essential hypertension",
+            }],
+        }
+
+        result = _resolve(state)
+
+        assert result["applicable_cpgs"] == []
+        assert result["guideline_selection"]["not_applied"] == [{
+            "cpg_id": "SYN-DECOY-2026-001",
+            "title": "Clinical Practice Guideline: Essential Tremor Management",
+            "reason": "no-matching-condition",
+        }]
+
+    def test_a_guideline_without_scope_is_reported_not_applied(self):
+        api_module._guidelines_store.register(_load_guideline_fixture("no-scope-metadata.json"))
+        state = {
+            "condition_codes": [{
+                "system": "http://snomed.info/sct",
+                "code": "59621000",
+                "display": "Essential hypertension",
+            }],
+        }
+
+        result = _resolve(state)
+
+        assert result["applicable_cpgs"] == []
+        assert result["guideline_selection"]["not_applied"][0]["reason"] == (
+            "no-applicability-metadata"
+        )
+
+    def test_a_scope_with_exclusions_is_not_applied(self):
+        api_module._guidelines_store.register(
+            _load_guideline_fixture("exclusion-metadata.json")
+        )
+        state = {
+            "condition_codes": [{
+                "system": "http://snomed.info/sct",
+                "code": "59621000",
+                "display": "Essential hypertension",
+            }],
+        }
+
+        result = _resolve(state)
+
+        assert result["applicable_cpgs"] == []
+        assert result["guideline_selection"]["not_applied"][0]["reason"] == (
+            "scope-has-exclusions"
+        )
+
+    def test_a_population_limit_is_applied_by_text(self):
+        api_module._guidelines_store.register(
+            _load_guideline_fixture("population-metadata.json")
+        )
+        state = {
+            "condition_codes": [{
+                "system": "http://snomed.info/sct",
+                "code": "59621000",
+                "display": "Essential hypertension",
+            }],
+        }
+
+        result = _resolve(state)
+
+        assert [cpg["cpg_id"] for cpg in result["applicable_cpgs"]] == [
+            "SYN-POPULATION-2026-001"
+        ]
 
     @patch("acp_writer.nodes.guideline_resolver.DECISION_ENGINE_URL", "http://decision-engine:8080")
     @patch("acp_writer.nodes.guideline_resolver.requests.get")
@@ -163,8 +298,44 @@ class TestGuidelineResolver:
                 {"system": "http://snomed.info/sct", "code": "59621000", "display": "Essential hypertension"},
             ],
         }
-        result = _resolve(state)
-        assert len(result["applicable_cpgs"]) == 1
+        with pytest.raises(Exception, match="Connection refused"):
+            _resolve(state)
+
+    def test_orphan_model_is_not_applied(self):
+        metadata = _load_sample_metadata()
+        api_module._guidelines_store.register(metadata)
+        models = [_deploy_dmn("monitoring-plan.dmn", source_cpg="OTHER-CPG")]
+        state = {
+            "condition_codes": [
+                {"system": "http://snomed.info/sct", "code": "59621000", "display": "Essential hypertension"},
+            ],
+        }
+
+        result = guideline_resolver(
+            state,
+            guidelines_store=api_module._guidelines_store,
+            decision_models_provider=lambda: models,
+        )
+
+        assert result["applicable_dmn_models"] == []
+
+    def test_models_without_an_owner_are_not_applied(self):
+        metadata = _load_sample_metadata()
+        api_module._guidelines_store.register(metadata)
+        models = [_deploy_dmn("monitoring-plan.dmn", source_cpg=None)]
+        assert models[0]["source_cpg"] is None
+        state = {
+            "condition_codes": [
+                {"system": "http://snomed.info/sct", "code": "59621000", "display": "Essential hypertension"},
+            ],
+        }
+
+        result = guideline_resolver(
+            state,
+            guidelines_store=api_module._guidelines_store,
+            decision_models_provider=lambda: models,
+        )
+
         assert result["applicable_dmn_models"] == []
 
     def test_no_registered_guidelines(self):

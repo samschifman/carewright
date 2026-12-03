@@ -4,6 +4,9 @@ metadata:
   name: cpg-ingester
   namespace: jrao-carewright
 spec:
+  # Synthetic-data exception: scoped keys enter NON-SECRET provider config/files.
+  security:
+    localCredentialFiles: true
   sandbox:
     gateway:
       endpoint: http://jrao-carewright-openshell.jrao-carewright.svc.cluster.local:8080

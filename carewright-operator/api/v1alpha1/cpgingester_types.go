@@ -78,6 +78,12 @@ type CPGLLMAnalysisComponentSpec struct {
 
 // CPGIngesterSpec defines the desired state of CPGIngester.
 type CPGIngesterSpec struct {
+	// Security configures generated application secrets and experimental local files.
+	// Application-key generation defaults to enabled; local credential files require explicit opt-in.
+	// +kubebuilder:default={}
+	// +optional
+	Security *PipelineSecuritySpec `json:"security,omitempty"`
+
 	// ServiceTokens supplies per-receiver X-Service-Token credentials.
 	// +optional
 	ServiceTokens *ProviderSourceSpec `json:"serviceTokens,omitempty"`

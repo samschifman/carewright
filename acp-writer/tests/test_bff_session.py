@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from acp_writer.services import bff
+from acp_writer.services.sonataflow_client import SonataFlowClient
 from cpg_contracts.web_session import (
     MemorySessionStore,
     ObjectStoreSessionStore,
@@ -70,6 +71,97 @@ async def test_restart_relaunch_scopes_old_runs(context, monkeypatch):
     for method, suffix in [('get', ''), ('get', '/artifacts/fhir_bundle.json'), ('delete', ''), ('post', '/review/careplan')]:
         assert getattr(other, method)('/api/v1/runs/' + run_id + suffix).status_code == 403
     assert other.get('/api/v1/runs/unknown').status_code == 404
+
+
+def _workflow_engine(instances):
+    """A real workflow client over a stand-in engine.
+
+    Like any GraphQL server, the stand-in returns only the fields a query
+    selects, so a query that forgets a field gets no value for it.
+    """
+    def handler(request):
+        body = json.loads(request.content)
+        selected = set(body['query'].split('{')[-1].split('}')[0].split())
+        wanted = body.get('variables') or {}
+        matches = [
+            instance for instance in instances
+            if wanted.get('id', instance['id']) == instance['id']
+            and wanted.get('key', instance['businessKey']) == instance['businessKey']
+        ]
+        return httpx.Response(200, json={'data': {'ProcessInstances': [
+            {field: value for field, value in instance.items() if field in selected}
+            for instance in matches
+        ]}})
+    client = SonataFlowClient('https://workflow.example')
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('bff_restarted', [False, True])
+async def test_run_list_shows_a_started_run_through_the_real_workflow_client(context, monkeypatch, bff_restarted):
+    """A started run is listed under its run id, not the engine's instance id.
+
+    Ownership is recorded under the run id (the workflow business key). The
+    list used to drop that key on the way back from the engine, look ownership
+    up under the instance id, find nothing, and hide every started run.
+    """
+    store, browser = context
+    bundle = {'resourceType': 'Bundle', 'entry': [{'resource': {'resourceType': 'Patient', 'id': 'synthetic'}}]}
+    run = await bff._create_patient_run(bundle, 'synthetic', 'https://ehr.example/fhir/R4/')
+    run_id = run['runId']
+    engine_id = '5d1f0c1e-0000-4000-8000-000000000001'
+    if bff_restarted:
+        monkeypatch.setattr(bff, '_pending_runs', {})
+        monkeypatch.setattr(bff, '_run_metadata_cache', {})
+    else:
+        bff._pending_runs[run_id].update(sonataflow_id=engine_id, status='running')
+    monkeypatch.setattr(bff, '_sonataflow', _workflow_engine([{
+        'id': engine_id, 'businessKey': run_id, 'state': 'ACTIVE',
+        'start': '2026-01-01T00:00:00Z', 'end': None, 'variables': {'workflowdata': {}},
+    }]))
+    client, _ = browser('synthetic')
+    listed = client.get('/api/v1/runs').json()
+    assert [item['runId'] for item in listed] == [run_id]
+    assert client.get('/api/v1/runs/' + listed[0]['runId']).status_code == 200
+    other, _ = browser('another-patient')
+    assert other.get('/api/v1/runs').json() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('pending_status', ['starting', 'error'])
+async def test_run_list_shows_one_row_when_the_engine_indexes_a_run_before_the_bff_has_its_id(
+        context, monkeypatch, pending_status):
+    """A run the engine already shows is listed once, from the engine.
+
+    The start call can still be in flight ('starting'), or its reply can be
+    lost after the engine created the run ('error'). Either way the pending
+    record has no instance id yet, and must not add a second, staler row.
+    """
+    store, browser = context
+    bundle = {'resourceType': 'Bundle', 'entry': [{'resource': {'resourceType': 'Patient', 'id': 'synthetic'}}]}
+    run = await bff._create_patient_run(bundle, 'synthetic', 'https://ehr.example/fhir/R4/')
+    run_id = run['runId']
+    assert bff._pending_runs[run_id]['sonataflow_id'] is None
+    bff._pending_runs[run_id]['status'] = pending_status
+    monkeypatch.setattr(bff, '_sonataflow', _workflow_engine([{
+        'id': '5d1f0c1e-0000-4000-8000-000000000001', 'businessKey': run_id, 'state': 'ACTIVE',
+        'start': '2026-01-01T00:00:00Z', 'end': None, 'variables': {'workflowdata': {}},
+    }]))
+    client, _ = browser('synthetic')
+    listed = client.get('/api/v1/runs').json()
+    assert [(item['runId'], item['status']) for item in listed] == [(run_id, 'running')]
+
+
+@pytest.mark.asyncio
+async def test_run_list_still_shows_a_pending_run_the_engine_has_not_indexed(context, monkeypatch):
+    store, browser = context
+    bundle = {'resourceType': 'Bundle', 'entry': [{'resource': {'resourceType': 'Patient', 'id': 'synthetic'}}]}
+    run = await bff._create_patient_run(bundle, 'synthetic', 'https://ehr.example/fhir/R4/')
+    monkeypatch.setattr(bff, '_sonataflow', _workflow_engine([]))
+    client, _ = browser('synthetic')
+    listed = client.get('/api/v1/runs').json()
+    assert [(item['runId'], item['status']) for item in listed] == [(run['runId'], 'starting')]
 
 
 def test_careplan_scope_uses_recorded_patient_and_issuer_not_caller_filters(context, monkeypatch):

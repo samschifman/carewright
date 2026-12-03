@@ -1,0 +1,92 @@
+{
+  "evaluator_revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "verification": {
+    "run_id": "9a6ec0d0-153b-48ca-ad2e-a89ac96b00e3",
+    "status": "complete",
+    "verified_artifacts": 11
+  },
+  "envelope_sha256": "4318d97820134b5eb7437b189a5f52c0ad802cda607d155048637d051ea0b2db",
+  "case_id": "atp-iii-nonfasting-200",
+  "usable": true,
+  "metrics": {
+    "unresolved_recommendation_links": 0.0
+  },
+  "findings": {
+    "composer_input_ids_absent_from_prompt": [],
+    "composer_input_recommendation_ids": [
+      "atp-iii-nonfasting-followup",
+      "atp-iii-risk-assessment"
+    ],
+    "draft_ids_missing_from_bundle": [],
+    "human_assessment": "pending independent source review",
+    "live_retrieval": "bypassed with frozen input",
+    "patient_reference_matches": true,
+    "prompt_ids_without_draft_links": [
+      "atp-iii-risk-assessment"
+    ],
+    "revision": "unexercised"
+  },
+  "known_limitations": [
+    "Scripted provider output. No live inference.",
+    "Frozen expected DMN audit. No DMN execution in this adapter.",
+    "ID checks measure traceability only."
+  ],
+  "planning_brief": {
+    "activities": [
+      {
+        "automations": [],
+        "clinical_rationale": null,
+        "code": null,
+        "description": "Arrange fasting total cholesterol, LDL, HDL and triglycerides. The nonfasting total cholesterol is 200 mg/dL, which meets the follow-up threshold.",
+        "dose": null,
+        "frequency": null,
+        "id": "a9e8c1bcd4504d9cbd6dee70d6f4737f",
+        "route": null,
+        "source_cpg": "atp-iii",
+        "source_dmn_call": 0,
+        "source_recommendation_id": "atp-iii-nonfasting-followup",
+        "source_recommendation_ids": [],
+        "specialty": null,
+        "type": "process",
+        "workflow": null
+      }
+    ],
+    "applicable_cpgs": [
+      "atp-iii"
+    ],
+    "conflicts": [],
+    "dmn_audit_trail": [
+      {
+        "error": null,
+        "error_messages": null,
+        "error_status": null,
+        "fhir_references": [
+          "Observation/nonfasting-total-cholesterol"
+        ],
+        "inputs": {
+          "Total Cholesterol": 200
+        },
+        "model_id": "total-cholesterol-classification",
+        "model_name": "Total Cholesterol Classification",
+        "outputs": {
+          "Category": "Borderline high"
+        },
+        "timestamp": "2026-12-02T00:00:00Z"
+      }
+    ],
+    "goals": [
+      {
+        "description": "Obtain a fasting lipid profile for risk assessment.",
+        "source_cpg": "atp-iii",
+        "source_recommendation_id": "atp-iii-nonfasting-followup",
+        "source_recommendation_ids": [],
+        "target_measure_code": null,
+        "target_value": null
+      }
+    ],
+    "patient_reference": "Patient/track-d-atp-iii",
+    "review_feedback": null,
+    "review_status": "pending",
+    "revision_history": []
+  }
+}

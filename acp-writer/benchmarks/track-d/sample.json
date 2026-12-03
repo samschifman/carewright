@@ -1,0 +1,22 @@
+{
+  "patient_reference": "Patient/track-d-atp-iii",
+  "applicable_cpgs": [
+    "atp-iii"
+  ],
+  "goals": [
+    {
+      "description": "Obtain a fasting lipid profile for risk assessment.",
+      "source_cpg": "atp-iii",
+      "source_recommendation_id": "atp-iii-nonfasting-followup"
+    }
+  ],
+  "activities": [
+    {
+      "type": "process",
+      "description": "Arrange fasting total cholesterol, LDL, HDL and triglycerides. The nonfasting total cholesterol is 200 mg/dL, which meets the follow-up threshold.",
+      "source_cpg": "atp-iii",
+      "source_recommendation_id": "atp-iii-nonfasting-followup",
+      "source_dmn_call": 0
+    }
+  ]
+}

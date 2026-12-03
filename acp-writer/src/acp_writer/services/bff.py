@@ -1397,9 +1397,6 @@ async def _on_shutdown():
 
 
 # SMART authorization stays server-side; the SPA receives only its session.
-LAUNCH_INTENT_REVIEW = 'review'
-
-
 def _issuer(value: str) -> str:
     return value.rstrip('/') + '/'
 
@@ -1434,19 +1431,9 @@ async def _smart_configuration(iss: str) -> dict:
     return config
 
 
-@app.get('/api/v1/launch')
 @trace_safe
-async def smart_launch(iss: str = '', launch: str = '', intent: str = ''):
-    """Begin a SMART launch.
-
-    A launch normally starts a care plan run for the launched patient.
-    ``intent=review`` opens the writer for that patient without starting one,
-    so existing runs and plans can be reviewed. It goes through the same
-    authorization and yields the same patient-scoped session.
-    """
+async def _begin_launch(iss: str, launch: str, *, review_only: bool):
     _require_session_signing()
-    if intent not in ('', LAUNCH_INTENT_REVIEW):
-        raise HTTPException(400, detail={'error': 'launch-intent'})
     normalized = _issuer(iss)
     allowed = {_issuer(value.strip()) for value in SMART_ISS_ALLOWLIST.split(',') if value.strip()}
     if normalized not in allowed:
@@ -1458,7 +1445,7 @@ async def smart_launch(iss: str = '', launch: str = '', intent: str = ''):
     try:
         state = _launch_states.issue({'iss': normalized, 'launch': launch, 'verifier': verifier,
                                       'nonce_hash': token_hash(nonce), 'created': time.time(),
-                                      'review_only': intent == LAUNCH_INTENT_REVIEW}, ttl_seconds=600)
+                                      'review_only': review_only}, ttl_seconds=600)
     except Exception:
         raise _sessions.unavailable() from None
     config = await _smart_configuration(normalized)
@@ -1470,6 +1457,26 @@ async def smart_launch(iss: str = '', launch: str = '', intent: str = ''):
     response = RedirectResponse(config['authorization_endpoint'] + '?' + query, status_code=302)
     response.set_cookie('acp_launch', nonce, max_age=600, httponly=True, secure=SESSION_COOKIE_SECURE, samesite='lax', path='/')
     return response
+
+
+@app.get('/api/v1/launch')
+@trace_safe
+async def smart_launch(iss: str = '', launch: str = ''):
+    """Begin a SMART launch that starts a care plan run for the launched patient."""
+    return await _begin_launch(iss, launch, review_only=False)
+
+
+@app.get('/api/v1/launch/review')
+@trace_safe
+async def smart_review_launch(iss: str = '', launch: str = ''):
+    """Begin a SMART launch that opens the writer without starting a run.
+
+    Same authorization and the same patient-scoped session as a launch that
+    starts a run; existing runs and plans can then be reviewed. This is a
+    route of its own, not a parameter on ``/api/v1/launch``, so that a writer
+    without it answers 404 instead of quietly starting a run.
+    """
+    return await _begin_launch(iss, launch, review_only=True)
 
 
 def _launch_error(status, error):
@@ -1510,22 +1517,23 @@ async def smart_callback(request: Request, code: str = '', state: str = '', erro
             return _launch_error(403, 'launch-failed')
     except Exception:
         return _launch_error(403, 'launch-failed')
-    # Either way the user's own token must be able to read the patient, so the
+    # Either way the user's own token must be able to see the patient, so the
     # EHR's access rules decide who gets a session. A launch that starts a run
-    # reads the summary it needs; a review-only launch starts no run, so it
-    # reads the patient's identity and nothing else.
+    # reads the summary it needs. A review-only launch starts no run, so it
+    # asks only how many patients with that id the token can see: a count-only
+    # search returns no patient fields, where a read returns the whole record.
     review_only = pending.get('review_only') is True
     fhir_base = SMART_FHIR_INTERNAL_BASE.rstrip('/') + '/' if SMART_FHIR_INTERNAL_BASE else iss
     bundle = None
     if review_only:
         try:
-            record = await _http.get(
-                fhir_base + f'Patient/{patient}', params={'_elements': 'id'},
+            visible = await _http.get(
+                fhir_base + 'Patient', params={'_id': patient, '_summary': 'count'},
                 headers={'Authorization': 'Bearer ' + access_token}, timeout=15,
             )
-            record.raise_for_status()
-            identity = record.json()
-            if identity.get('resourceType') != 'Patient' or identity.get('id') != patient:
+            visible.raise_for_status()
+            counted = visible.json()
+            if counted.get('resourceType') != 'Bundle' or type(counted.get('total')) is not int or counted['total'] != 1:
                 return _launch_error(403, 'launch-failed')
         except Exception:
             return _launch_error(403, 'launch-failed')

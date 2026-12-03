@@ -21,8 +21,8 @@ class FakeAuthorizationServer:
         self.codes = {}
         self.patient = 'synthetic-patient'
         self.summary_status = 200
-        self.record_status = 200
-        self.record_id = None
+        self.count_status = 200
+        self.count_body = None
         self.calls = []
 
     def authorize(self, location):
@@ -47,10 +47,14 @@ class FakeAuthorizationServer:
         if request.url.path.endswith('/$summary'):
             assert request.headers['authorization'] == 'Bearer synthetic-access-token'
             return httpx.Response(self.summary_status, json={'resourceType': 'Bundle', 'entry': [{'resource': {'resourceType': 'Patient', 'id': self.patient}}]})
-        if request.url.path.endswith('/Patient/' + str(self.patient)):
+        if request.url.path.endswith('/Patient'):
+            # A count-only search, answered as the EHR answers it: a total and
+            # no entries. A read of the record (Patient/<id>) is not served
+            # here, because the EHR returns the whole record for one.
             assert request.headers['authorization'] == 'Bearer synthetic-access-token'
-            assert dict(request.url.params) == {'_elements': 'id'}
-            return httpx.Response(self.record_status, json={'resourceType': 'Patient', 'id': self.record_id or self.patient})
+            assert dict(request.url.params) == {'_id': str(self.patient), '_summary': 'count'}
+            body = {'resourceType': 'Bundle', 'type': 'searchset', 'total': 1} if self.count_body is None else self.count_body
+            return httpx.Response(self.count_status, json=body)
         raise AssertionError('Unexpected server request')
 
 
@@ -78,11 +82,9 @@ def browser(monkeypatch):
     return client
 
 
-def begin(browser, intent=None):
-    params = {'iss': 'https://ehr.example/fhir/R4', 'launch': 'synthetic-launch'}
-    if intent is not None:
-        params['intent'] = intent
-    response = browser.get('/api/v1/launch', params=params)
+def begin(browser, review=False):
+    response = browser.get('/api/v1/launch/review' if review else '/api/v1/launch',
+                           params={'iss': 'https://ehr.example/fhir/R4', 'launch': 'synthetic-launch'})
     assert response.status_code == 302
     assert 'HttpOnly' in response.headers['set-cookie']
     return browser.server.authorize(response.headers['location'])
@@ -131,48 +133,57 @@ def test_review_launch_opens_the_writer_without_starting_a_run(browser):
     browser.cookies.clear()
     browser.server.calls.clear()
 
-    code, state = begin(browser, intent='review')
+    code, state = begin(browser, review=True)
     response = callback(browser, code, state)
     assert response.status_code == 302
     assert response.headers['location'] == 'https://writer.example/runs'
     session = browser.get('/api/v1/session').json()
     assert (session['kind'], session['subject'], session['runIds']) == ('patient', 'synthetic-patient', [])
     assert list(bff._pending_runs) == [earlier]
-    # The user's token read the patient's identity, and no clinical summary.
-    reads = [call.url.path for call in browser.server.calls if '/Patient/' in call.url.path]
-    assert reads == ['/fhir/R4/Patient/synthetic-patient']
+    # The user's token was used once, for a count of that patient: no record
+    # and no clinical summary was requested.
+    reads = [(call.url.path, dict(call.url.params)) for call in browser.server.calls if '/Patient' in call.url.path]
+    assert reads == [('/fhir/R4/Patient', {'_id': 'synthetic-patient', '_summary': 'count'})]
     assert [item['runId'] for item in browser.get('/api/v1/runs').json()] == [earlier]
     assert browser.get('/api/v1/runs/' + earlier).status_code == 200
 
 
 def test_review_launch_keeps_the_launch_checks(browser):
-    code, state = begin(browser, intent='review')
+    assert browser.get('/api/v1/launch/review', params={'iss': 'https://untrusted.example/', 'launch': 'x'}).status_code == 400
+    code, state = begin(browser, review=True)
     browser.cookies.set('acp_launch', 'different-browser', domain='writer.example', path='/')
     assert callback(browser, code, state).status_code == 400
     browser.cookies.clear()
-    code, state = begin(browser, intent='review')
+    code, state = begin(browser, review=True)
     assert callback(browser, code, state).status_code == 302
-    _, fresh_state = begin(browser, intent='review')
+    _, fresh_state = begin(browser, review=True)
     assert callback(browser, code, fresh_state).status_code == 403
     browser.cookies.clear()
-    code, state = begin(browser, intent='review')
+    code, state = begin(browser, review=True)
     browser.server.patient = None
     assert callback(browser, code, state).status_code == 403
     assert browser.get('/api/v1/session').status_code == 401
     assert bff._pending_runs == {}
 
 
-@pytest.mark.parametrize('ehr', [{'record_status': 403}, {'record_status': 404}, {'record_status': 503},
-                                 {'record_id': 'another-patient'}])
-def test_review_launch_needs_the_user_to_be_able_to_read_the_patient(browser, ehr):
-    """No session unless the user's own token can read the launched patient.
+@pytest.mark.parametrize('ehr', [
+    {'count_status': 403}, {'count_status': 503},
+    {'count_body': {'resourceType': 'Bundle', 'type': 'searchset', 'total': 0}},
+    {'count_body': {'resourceType': 'Bundle', 'type': 'searchset', 'total': 2}},
+    {'count_body': {'resourceType': 'Bundle', 'type': 'searchset', 'total': '1'}},
+    {'count_body': {'resourceType': 'Bundle', 'type': 'searchset', 'total': True}},
+    {'count_body': {'resourceType': 'Bundle', 'type': 'searchset'}},
+    {'count_body': {'resourceType': 'Patient', 'id': 'synthetic-patient', 'total': 1}},
+])
+def test_review_launch_needs_the_user_to_be_able_to_see_the_patient(browser, ehr):
+    """No session unless the user's own token can see exactly the launched patient.
 
     A launch that starts a run proves this by reading the summary. A review
     launch reads no summary, so it must not skip the proof.
     """
     for name, value in ehr.items():
         setattr(browser.server, name, value)
-    code, state = begin(browser, intent='review')
+    code, state = begin(browser, review=True)
     response = callback(browser, code, state)
     assert response.status_code == 403
     assert response.json() == {'detail': {'error': 'launch-failed'}}
@@ -181,15 +192,13 @@ def test_review_launch_needs_the_user_to_be_able_to_read_the_patient(browser, eh
     assert bff._pending_runs == {}
 
 
-def test_launch_intent_is_fixed_when_the_launch_begins(browser):
-    """Only the known intent is accepted, and the return leg cannot change it."""
-    for unknown in ('Review', 'open', 'review '):
-        response = browser.get('/api/v1/launch', params={
-            'iss': 'https://ehr.example/fhir/R4', 'launch': 'synthetic-launch', 'intent': unknown})
-        assert response.status_code == 400
-        assert response.json() == {'detail': {'error': 'launch-intent'}}
-    code, state = begin(browser)
-    response = browser.get('/api/v1/launch/callback', params={'code': code, 'state': state, 'intent': 'review'})
+def test_only_the_review_route_opens_the_writer_without_a_run(browser):
+    """The route decides. No parameter on the ordinary launch or on the return leg skips the run."""
+    hints = {'intent': 'review', 'review_only': 'true'}
+    response = browser.get('/api/v1/launch', params={'iss': 'https://ehr.example/fhir/R4', 'launch': 'synthetic-launch', **hints})
+    assert response.status_code == 302
+    code, state = browser.server.authorize(response.headers['location'])
+    response = browser.get('/api/v1/launch/callback', params={'code': code, 'state': state, **hints})
     assert response.headers['location'].startswith('https://writer.example/runs/')
     assert len(bff._pending_runs) == 1
 

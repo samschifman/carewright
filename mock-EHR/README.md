@@ -120,7 +120,7 @@ The loader registers acp-writer with `launchUri=<writer-origin>/api/v1/launch` a
 4. The BFF exchanges the code and reads the IPS server-side, then discards the access token and creates a patient-scoped HttpOnly session.
 5. Review the exact generated artifact. Signed approval binding controls publication back to FHIR.
 
-Every **Generate Care Plan** launch starts a new run. To return to a patient's existing runs and care plans without starting one (reviews, demos), open the patient's **Care Plans** tab and click **Open Care Plan Writer**. It is the same launch, sign-in and consent with `intent=review` added to the launch address; the writer then creates the session and starts no run.
+Every **Generate Care Plan** launch starts a new run. To return to a patient's existing runs and care plans without starting one (reviews, demos), open the patient's **Care Plans** tab and click **Open Care Plan Writer**. It is the same sign-in and consent, sent to the writer's review launch address (`<launchUri>/review`); the writer then creates the session and starts no run. A writer that predates the review address answers 404, so the button never starts a run by accident.
 
 ### SMART client credentials
 

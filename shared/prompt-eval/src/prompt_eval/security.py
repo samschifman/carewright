@@ -93,6 +93,11 @@ _SECRET = re.compile(
 )
 
 
+# Explicit finite ratios are evaluator data, even though their names contain
+# "token". Credential-looking strings and all other token fields stay redacted.
+_NUMERIC_SCORE_FIELDS = frozenset({"token_precision", "token_recall", "token_f1"})
+
+
 class Redactor:
     def __init__(self, secrets=()):
         env = [v for k, v in os.environ.items() if _SECRET.search(k) and v]
@@ -133,9 +138,14 @@ class Redactor:
         if isinstance(value, dict):
             return {
                 self.text(str(k)): "[REDACTED]"
-                if _SECRET.search(str(k))
-                or str(k).lower().replace("_", "-")
-                in ("headers", "request-headers", "response-headers")
+                if (
+                    _SECRET.search(str(k))
+                    or str(k).lower().replace("_", "-")
+                    in ("headers", "request-headers", "response-headers")
+                )
+                and not (
+                    str(k) in _NUMERIC_SCORE_FIELDS and type(v) in (int, float) and 0 <= v <= 1
+                )
                 else self._clean(v)
                 for k, v in value.items()
             }

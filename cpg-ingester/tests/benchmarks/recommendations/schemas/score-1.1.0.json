@@ -1,0 +1,294 @@
+{
+  "$defs": {
+    "EffectiveSystemPair": {
+      "additionalProperties": false,
+      "properties": {
+        "golden_id": {
+          "title": "Golden Id",
+          "type": "string"
+        },
+        "output_index": {
+          "title": "Output Index",
+          "type": "integer"
+        },
+        "candidate_system": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Candidate System"
+        },
+        "reference_system": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reference System"
+        },
+        "status": {
+          "enum": [
+            "agreement",
+            "mismatch",
+            "unresolved",
+            "missing-certainty"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "golden_id",
+        "output_index",
+        "candidate_system",
+        "reference_system",
+        "status"
+      ],
+      "title": "EffectiveSystemPair",
+      "type": "object"
+    },
+    "PairScore": {
+      "additionalProperties": false,
+      "properties": {
+        "golden_id": {
+          "title": "Golden Id",
+          "type": "string"
+        },
+        "output_index": {
+          "title": "Output Index",
+          "type": "integer"
+        },
+        "match_evidence": {
+          "title": "Match Evidence",
+          "type": "string"
+        },
+        "token_precision": {
+          "title": "Token Precision",
+          "type": "number"
+        },
+        "token_recall": {
+          "title": "Token Recall",
+          "type": "number"
+        },
+        "token_f1": {
+          "title": "Token F1",
+          "type": "number"
+        },
+        "missing_atoms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Atoms",
+          "type": "array"
+        },
+        "unsupported_atoms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unsupported Atoms",
+          "type": "array"
+        },
+        "missing_population": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Population",
+          "type": "array"
+        },
+        "missing_qualifications": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Missing Qualifications",
+          "type": "array"
+        }
+      },
+      "required": [
+        "golden_id",
+        "output_index",
+        "match_evidence",
+        "token_precision",
+        "token_recall",
+        "token_f1",
+        "missing_atoms",
+        "unsupported_atoms",
+        "missing_population",
+        "missing_qualifications"
+      ],
+      "title": "PairScore",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.1.0",
+      "default": "1.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "expected_count": {
+      "title": "Expected Count",
+      "type": "integer"
+    },
+    "produced_count": {
+      "title": "Produced Count",
+      "type": "integer"
+    },
+    "accounted_count": {
+      "title": "Accounted Count",
+      "type": "integer"
+    },
+    "valid_contract_count": {
+      "title": "Valid Contract Count",
+      "type": "integer"
+    },
+    "matched_count": {
+      "title": "Matched Count",
+      "type": "integer"
+    },
+    "missing_count": {
+      "title": "Missing Count",
+      "type": "integer"
+    },
+    "extra_count": {
+      "title": "Extra Count",
+      "type": "integer"
+    },
+    "duplicate_count": {
+      "title": "Duplicate Count",
+      "type": "integer"
+    },
+    "ambiguous_count": {
+      "title": "Ambiguous Count",
+      "type": "integer"
+    },
+    "schema_error_count": {
+      "title": "Schema Error Count",
+      "type": "integer"
+    },
+    "metrics": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Metrics",
+      "type": "object"
+    },
+    "ratios": {
+      "additionalProperties": {
+        "maxItems": 2,
+        "minItems": 2,
+        "prefixItems": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          }
+        ],
+        "type": "array"
+      },
+      "title": "Ratios",
+      "type": "object"
+    },
+    "undefined_metrics": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Undefined Metrics",
+      "type": "array"
+    },
+    "missing_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Missing Ids",
+      "type": "array"
+    },
+    "extra_indices": {
+      "items": {
+        "type": "integer"
+      },
+      "title": "Extra Indices",
+      "type": "array"
+    },
+    "duplicate_indices": {
+      "items": {
+        "type": "integer"
+      },
+      "title": "Duplicate Indices",
+      "type": "array"
+    },
+    "ambiguous": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": "Ambiguous",
+      "type": "object"
+    },
+    "validation_errors": {
+      "additionalProperties": {
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "title": "Validation Errors",
+      "type": "object"
+    },
+    "details": {
+      "items": {
+        "$ref": "#/$defs/PairScore"
+      },
+      "title": "Details",
+      "type": "array"
+    },
+    "manual_review_required": {
+      "title": "Manual Review Required",
+      "type": "boolean"
+    },
+    "effective_system_details": {
+      "items": {
+        "$ref": "#/$defs/EffectiveSystemPair"
+      },
+      "title": "Effective System Details",
+      "type": "array"
+    }
+  },
+  "required": [
+    "expected_count",
+    "produced_count",
+    "accounted_count",
+    "valid_contract_count",
+    "matched_count",
+    "missing_count",
+    "extra_count",
+    "duplicate_count",
+    "ambiguous_count",
+    "schema_error_count",
+    "metrics",
+    "ratios",
+    "undefined_metrics",
+    "missing_ids",
+    "extra_indices",
+    "duplicate_indices",
+    "ambiguous",
+    "validation_errors",
+    "details",
+    "manual_review_required",
+    "effective_system_details"
+  ],
+  "title": "ExtractionScoreV1_1",
+  "type": "object"
+}

@@ -290,7 +290,9 @@ def test_rejected_raw_counts_are_preserved_and_unaccounted_outputs_visible(tmp_p
     assert counts["unaccounted_outputs"] == 2
 
 
-@pytest.mark.parametrize("change", ["add", "rename-corpus", "rename-digest-key", "extend", "rebundle"])
+@pytest.mark.parametrize(
+    "change", ["add", "rename-corpus", "rename-digest-key", "extend", "rebundle"]
+)
 def test_any_revealed_holdout_source_overlap_is_rejected(tmp_path, config, change):
     from prompt_eval.models import RunConfig
     from prompt_eval.registry import Registry, RegistryError
@@ -320,8 +322,13 @@ def test_any_revealed_holdout_source_overlap_is_rejected(tmp_path, config, chang
         data["cases"][1]["source_digests"]["fresh"] = "e" * 64
         if change == "rebundle":
             data["cases"][1]["source_digests"] = {"fresh": "e" * 64}
-            data["cases"].append({**data["cases"][1], "case_id": "rebundled",
-                                  "source_digests": {"old": "b" * 64, "new": "f" * 64}})
+            data["cases"].append(
+                {
+                    **data["cases"][1],
+                    "case_id": "rebundled",
+                    "source_digests": {"old": "b" * 64, "new": "f" * 64},
+                }
+            )
     elif change == "rename-corpus":
         data["cases"][1]["corpus"] = "renamed"
     else:
@@ -329,14 +336,21 @@ def test_any_revealed_holdout_source_overlap_is_rejected(tmp_path, config, chang
     with pytest.raises(RegistryError):
         registry.reserve("new", RunConfig.model_validate(data))
 
+
 @pytest.mark.parametrize("split", ["tuning", "validity-only"])
 def test_holdout_cannot_share_source_with_other_splits(tmp_path, config, split):
     from prompt_eval.models import RunConfig
     from prompt_eval.registry import Registry, RegistryError
 
     data = config.model_dump(mode="json")
-    data["cases"].append({**data["cases"][1], "case_id": "exposed", "split": split,
-                          "source_digests": {"old": "b" * 64, "new": "c" * 64}})
+    data["cases"].append(
+        {
+            **data["cases"][1],
+            "case_id": "exposed",
+            "split": split,
+            "source_digests": {"old": "b" * 64, "new": "c" * 64},
+        }
+    )
     with pytest.raises(RegistryError, match="overlap"):
         Registry(tmp_path / "registry.db").reserve("bad", RunConfig.model_validate(data))
 
@@ -349,3 +363,20 @@ def test_legacy_revealed_bundle_registry_fails_closed(tmp_path, config):
         db.execute("INSERT INTO revealed_sources VALUES (?,?,?)", ("legacy", "dataset", "stamp"))
     with pytest.raises(RegistryError, match="legacy"):
         registry.reserve("new", config)
+
+
+@pytest.mark.parametrize(
+    "value", ["credential", True, -1, 2, float("inf"), float("nan"), {"secret": "x"}]
+)
+def test_score_token_fields_reject_untrusted_values(value):
+    from prompt_eval.security import Redactor
+
+    assert Redactor().clean({"token_f1": value}) == {"token_f1": "[REDACTED]"}
+
+
+def test_finite_pair_scores_do_not_disable_credential_redaction():
+    from prompt_eval.security import Redactor
+
+    assert Redactor().clean(
+        {"token_f1": 0.5, "token_precision": 1, "token_recall": 0, "access_token": "secret"}
+    ) == {"token_f1": 0.5, "token_precision": 1, "token_recall": 0, "access_token": "[REDACTED]"}

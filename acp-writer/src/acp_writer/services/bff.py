@@ -2032,9 +2032,8 @@ async def _smart_configuration(iss: str) -> dict:
     return config
 
 
-@app.get('/api/v1/launch')
 @trace_safe
-async def smart_launch(iss: str = '', launch: str = ''):
+async def _begin_launch(iss: str, launch: str, *, review_only: bool):
     _require_session_signing()
     normalized = _issuer(iss)
     allowed = {_issuer(value.strip()) for value in SMART_ISS_ALLOWLIST.split(',') if value.strip()}
@@ -2046,7 +2045,8 @@ async def smart_launch(iss: str = '', launch: str = ''):
     nonce = secrets.token_urlsafe(32)
     try:
         state = _launch_states.issue({'iss': normalized, 'launch': launch, 'verifier': verifier,
-                                      'nonce_hash': token_hash(nonce), 'created': time.time()}, ttl_seconds=600)
+                                      'nonce_hash': token_hash(nonce), 'created': time.time(),
+                                      'review_only': review_only}, ttl_seconds=600)
     except Exception:
         raise _sessions.unavailable() from None
     config = await _smart_configuration(normalized)
@@ -2058,6 +2058,26 @@ async def smart_launch(iss: str = '', launch: str = ''):
     response = RedirectResponse(config['authorization_endpoint'] + '?' + query, status_code=302)
     response.set_cookie('acp_launch', nonce, max_age=600, httponly=True, secure=SESSION_COOKIE_SECURE, samesite='lax', path='/')
     return response
+
+
+@app.get('/api/v1/launch')
+@trace_safe
+async def smart_launch(iss: str = '', launch: str = ''):
+    """Begin a SMART launch that starts a care plan run for the launched patient."""
+    return await _begin_launch(iss, launch, review_only=False)
+
+
+@app.get('/api/v1/launch/review')
+@trace_safe
+async def smart_review_launch(iss: str = '', launch: str = ''):
+    """Begin a SMART launch that opens the writer without starting a run.
+
+    Same authorization and the same patient-scoped session as a launch that
+    starts a run; existing runs and plans can then be reviewed. This is a
+    route of its own, not a parameter on ``/api/v1/launch``, so that a writer
+    without it answers 404 instead of quietly starting a run.
+    """
+    return await _begin_launch(iss, launch, review_only=True)
 
 
 def _launch_error(status, error):
@@ -2098,17 +2118,38 @@ async def smart_callback(request: Request, code: str = '', state: str = '', erro
             return _launch_error(403, 'launch-failed')
     except Exception:
         return _launch_error(403, 'launch-failed')
-    try:
-        summary = await _http.get(
-            (SMART_FHIR_INTERNAL_BASE.rstrip('/') + '/' if SMART_FHIR_INTERNAL_BASE else iss) + f'Patient/{patient}/$summary',
-            headers={'Authorization': 'Bearer ' + access_token}, timeout=15,
-        )
-        summary.raise_for_status()
-        bundle = summary.json()
-        if bundle.get('resourceType') != 'Bundle' or _patient_id(bundle) != patient:
+    # Either way the user's own token must be able to see the patient, so the
+    # EHR's access rules decide who gets a session. A launch that starts a run
+    # reads the summary it needs. A review-only launch starts no run, so it
+    # asks only how many patients with that id the token can see: a count-only
+    # search returns no patient fields, where a read returns the whole record.
+    review_only = pending.get('review_only') is True
+    fhir_base = SMART_FHIR_INTERNAL_BASE.rstrip('/') + '/' if SMART_FHIR_INTERNAL_BASE else iss
+    bundle = None
+    if review_only:
+        try:
+            visible = await _http.get(
+                fhir_base + 'Patient', params={'_id': patient, '_summary': 'count'},
+                headers={'Authorization': 'Bearer ' + access_token}, timeout=15,
+            )
+            visible.raise_for_status()
+            counted = visible.json()
+            if counted.get('resourceType') != 'Bundle' or type(counted.get('total')) is not int or counted['total'] != 1:
+                return _launch_error(403, 'launch-failed')
+        except Exception:
+            return _launch_error(403, 'launch-failed')
+    else:
+        try:
+            summary = await _http.get(
+                fhir_base + f'Patient/{patient}/$summary',
+                headers={'Authorization': 'Bearer ' + access_token}, timeout=15,
+            )
+            summary.raise_for_status()
+            bundle = summary.json()
+            if bundle.get('resourceType') != 'Bundle' or _patient_id(bundle) != patient:
+                return _launch_error(502, 'ips-unavailable')
+        except Exception:
             return _launch_error(502, 'ips-unavailable')
-    except Exception:
-        return _launch_error(502, 'ips-unavailable')
     # An ID-token hint is display/audit context only; never an authorization or
     # named-clinician Provenance claim. Patient scope comes from the token response.
     hint = None
@@ -2120,15 +2161,15 @@ async def smart_callback(request: Request, code: str = '', state: str = '', erro
         pass
     del access_token, tokens
     try:
-        run = await _create_patient_run(bundle, patient, iss)
-        session, raw_id = _sessions.create('patient', patient, [run['runId']], meta={'iss': iss, 'fhirUser': hint})
+        run_ids = [] if review_only else [(await _create_patient_run(bundle, patient, iss))['runId']]
+        session, raw_id = _sessions.create('patient', patient, run_ids, meta={'iss': iss, 'fhirUser': hint})
     except HTTPException as exc:
-        if exc.status_code == 503:
+        if exc.status_code == 503 and exc.detail == {'error': 'artifacts-not-registered'}:
             return _launch_error(503, 'artifacts-not-registered')
         raise
     except Exception:
         return _launch_error(503, 'session-store-unavailable')
-    response = RedirectResponse(ACP_PUBLIC_ORIGIN + '/runs/' + run['runId'], status_code=302)
+    response = RedirectResponse(ACP_PUBLIC_ORIGIN + '/runs' + ('/' + run_ids[0] if run_ids else ''), status_code=302)
     _sessions.set_cookie(response, raw_id)
     response.delete_cookie('acp_launch', httponly=True, secure=SESSION_COOKIE_SECURE, samesite='lax', path='/')
     return response

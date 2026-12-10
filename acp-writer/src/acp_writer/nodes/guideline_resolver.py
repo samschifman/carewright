@@ -7,6 +7,7 @@ DecisionModelSummary.modifies for topological execution order.
 
 import logging
 import os
+import re
 from typing import Any, Callable
 
 import requests
@@ -19,20 +20,67 @@ SNOMED_SYSTEM = "http://snomed.info/sct"
 ICD10_SYSTEM = "http://hl7.org/fhir/sid/icd-10-cm"
 DECISION_ENGINE_URL = os.environ.get("DECISION_ENGINE_URL", "")
 
+FUNCTION_WORDS = frozenset({
+    "a", "an", "and", "at", "by", "due", "for", "from", "in", "of", "on",
+    "or", "the", "to", "with", "without",
+})
+EXCLUSION_MARKERS = (
+    "other than", "without", "excluding", "except", "not", "no", "unless",
+)
+_SEMANTIC_TAG = re.compile(r"\s*\([^()]*\)\s*$")
+_TOKEN = re.compile(r"[A-Za-z0-9]+")
+
+
+def _tokens(text: str | None) -> list[str]:
+    return [token.lower() for token in _TOKEN.findall(text or "")]
+
+
+def _significant_display_tokens(display: str) -> list[str]:
+    without_tag = _SEMANTIC_TAG.sub("", display or "")
+    return [token for token in _tokens(without_tag) if token not in FUNCTION_WORDS]
+
+
+def _scope_has_exclusion(scope: str) -> bool:
+    tokens = _tokens(scope)
+    normalised = " ".join(tokens)
+    for marker in EXCLUSION_MARKERS:
+        if " " in marker:
+            if marker in normalised:
+                return True
+        elif marker in tokens:
+            return True
+    return False
+
+
+@trace_safe(name="match_condition_to_scope")
+def match_condition_to_scope(condition_codes: list[dict], scope: str | None) -> dict | None:
+    """Return the first coding whose display tokens all appear in the scope text."""
+    if not scope or not scope.strip():
+        return None
+    scope_tokens = set(_tokens(scope))
+    excluded = _scope_has_exclusion(scope)
+    for code_entry in condition_codes or []:
+        display = code_entry.get("display") or ""
+        significant = _significant_display_tokens(display)
+        if not significant:
+            continue
+        if all(token in scope_tokens for token in significant):
+            match = {
+                "basis": "display-tokens",
+                "display": display,
+                "system": code_entry.get("system", ""),
+                "code": code_entry.get("code", ""),
+                "reference": code_entry.get("reference"),
+            }
+            if excluded:
+                match["excluded"] = True
+            return match
+    return None
+
 
 def _condition_matches_scope(condition_codes: list[dict], scope: str | None) -> bool:
-    """Check if any patient condition code or display matches the CPG scope text."""
-    if not scope:
-        return True
-    scope_lower = scope.lower()
-    for code_entry in condition_codes:
-        display = code_entry.get("display", "").lower()
-        if display and display in scope_lower:
-            return True
-        for keyword in display.split():
-            if len(keyword) > 3 and keyword in scope_lower:
-                return True
-    return False
+    """Thin boolean wrapper over :func:`match_condition_to_scope`."""
+    return match_condition_to_scope(condition_codes, scope) is not None
 
 
 def _build_dependency_graph(
@@ -87,22 +135,62 @@ def guideline_resolver(
     logger.info("── Guideline Resolver ──")
     condition_codes = state.get("condition_codes", [])
     if not condition_codes:
-        logger.warning("No condition codes to match — skipping guideline resolution")
-        return {
-            "applicable_cpgs": [],
-            "applicable_dmn_models": [],
-            "dmn_dependency_graph": [],
-        }
+        logger.warning("No condition codes to match")
 
     all_guidelines = guidelines_store.list_all()
-    applicable_cpgs = []
+    applicable_cpgs: list[dict] = []
+    not_applied: list[dict] = []
     applicable_cpg_ids: set[str] = set()
 
     for guideline in all_guidelines:
-        if _condition_matches_scope(condition_codes, guideline.scope):
-            applicable_cpgs.append(guideline.model_dump(mode="json"))
+        scope = guideline.scope
+        if not scope or not str(scope).strip():
+            not_applied.append({
+                "cpg_id": guideline.cpg_id,
+                "title": guideline.title,
+                "reason": "no-applicability-metadata",
+            })
+            logger.info("CPG has no applicability metadata: %s", guideline.cpg_id)
+            continue
+        match = match_condition_to_scope(condition_codes, scope)
+        if match and match.get("excluded"):
+            not_applied.append({
+                "cpg_id": guideline.cpg_id,
+                "title": guideline.title,
+                "reason": "scope-has-exclusions",
+                "scope": scope,
+            })
+            logger.info("CPG scope contains exclusions, not applied: %s", guideline.cpg_id)
+            continue
+        if match:
+            applicable_cpgs.append({**guideline.model_dump(mode="json"), "match": match})
             applicable_cpg_ids.add(guideline.cpg_id)
             logger.info("Matched CPG: %s (%s)", guideline.title, guideline.cpg_id)
+        else:
+            not_applied.append({
+                "cpg_id": guideline.cpg_id,
+                "title": guideline.title,
+                "reason": "no-matching-condition",
+            })
+
+    guideline_selection = {
+        "applied": [
+            {
+                "cpg_id": cpg["cpg_id"],
+                "title": cpg.get("title"),
+                "version": cpg.get("version"),
+                "effective_date": cpg.get("effective_date"),
+                "publication_date": cpg.get("publication_date"),
+                "scope": cpg.get("scope"),
+                "match": cpg["match"],
+            }
+            for cpg in applicable_cpgs
+        ],
+        "not_applied": [
+            {key: entry[key] for key in ("cpg_id", "title", "reason", "scope") if key in entry}
+            for entry in not_applied
+        ],
+    }
 
     if not applicable_cpgs:
         logger.info("No CPGs matched patient conditions")
@@ -110,30 +198,27 @@ def guideline_resolver(
             "applicable_cpgs": [],
             "applicable_dmn_models": [],
             "dmn_dependency_graph": [],
+            "guideline_selection": guideline_selection,
+            "not_applied": not_applied,
         }
 
     if DECISION_ENGINE_URL:
-        try:
-            resp = requests.get(f"{DECISION_ENGINE_URL}/api/v1/decisions/models", timeout=10)
-            resp.raise_for_status()
-            all_models = resp.json()
-        except Exception as e:
-            logger.warning('Failed to query decision engine for models exception_type=%s (details redacted)', type(e).__name__)
-            all_models = []
+        resp = requests.get(f"{DECISION_ENGINE_URL}/api/v1/decisions/models", timeout=10)
+        resp.raise_for_status()
+        all_models = resp.json()
     else:
         all_models = decision_models_provider()
 
     applicable_models = []
     for model in all_models:
         source_cpg = model.get("source_cpg")
-        if source_cpg and source_cpg in applicable_cpg_ids:
+        if source_cpg in applicable_cpg_ids:
             applicable_models.append(model)
-        elif not source_cpg:
-            applicable_models.append(model)
-
-    if not applicable_models and all_models:
-        logger.info("No DMN models matched applicable CPGs — using all deployed models")
-        applicable_models = all_models
+        else:
+            logger.info(
+                "Skipping decision model outside the applicable guidelines model_id=%s",
+                model.get("id"),
+            )
 
     dependency_graph = _build_dependency_graph(applicable_models)
 
@@ -148,4 +233,6 @@ def guideline_resolver(
         "applicable_cpgs": applicable_cpgs,
         "applicable_dmn_models": applicable_models,
         "dmn_dependency_graph": dependency_graph,
+        "guideline_selection": guideline_selection,
+        "not_applied": not_applied,
     }

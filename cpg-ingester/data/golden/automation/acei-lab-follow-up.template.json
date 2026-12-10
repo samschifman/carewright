@@ -739,14 +739,16 @@
           "type": "string",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         },
         {
           "name": "Has Kidney Disease",
           "type": "boolean",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         }
       ],
       "outputs": [
@@ -755,14 +757,16 @@
           "type": "string",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         },
         {
           "name": "Lab Timing Weeks",
           "type": "number",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         }
       ],
       "deployed_at": null,
@@ -781,21 +785,24 @@
           "type": "number",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         },
         {
           "name": "Has Diabetes",
           "type": "boolean",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         },
         {
           "name": "Has Kidney Disease",
           "type": "boolean",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         }
       ],
       "outputs": [
@@ -804,28 +811,32 @@
           "type": "string",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         },
         {
           "name": "Medication",
           "type": "string",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         },
         {
           "name": "Dose",
           "type": "string",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         },
         {
           "name": "Follow Up Weeks",
           "type": "number",
           "description": null,
           "codes": null,
-          "extraction": null
+          "extraction": null,
+          "unit": null
         }
       ],
       "deployed_at": null,

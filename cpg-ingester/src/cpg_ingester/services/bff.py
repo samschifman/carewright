@@ -12,7 +12,7 @@ import os
 import re
 from uuid import uuid4
 
-from cpg_contracts.artifact_paths import validated_run_artifact_key
+from cpg_contracts.artifact_paths import safe_object_name, validated_run_artifact_key
 from cpg_contracts.artifact_store import ArtifactStore
 from cpg_contracts.service_auth import require_service_token
 from cpg_contracts.tracing import trace_safe
@@ -200,13 +200,19 @@ def validate_review_payload(run_detail: dict, gate: str, review: dict) -> str | 
 # mock router paths when configured.
 # ---------------------------------------------------------------------------
 
+
+def _upload_key(upload_id: str, filename: str | None) -> str:
+    """Build the upload object key from a user-supplied file name."""
+    return f"uploads/{upload_id}/{safe_object_name(filename or 'document.pdf', 'document.pdf')}"
+
+
 if _artifact_store:
 
     @app.post("/api/v1/upload")
     async def upload_cpg(pdf: UploadFile = File(...)):
         upload_id = uuid4().hex[:8]
         filename = pdf.filename or "document.pdf"
-        key = f"uploads/{upload_id}/{filename}"
+        key = _upload_key(upload_id, pdf.filename)
         content = await pdf.read()
         content_type = pdf.content_type or "application/pdf"
         pdf_ref = _artifact_store.put_raw(key, content, content_type)

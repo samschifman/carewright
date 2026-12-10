@@ -73,6 +73,7 @@ Producers must not assume a specific consumer runtime. Consumers are pluggable b
 - Keep components independent. Avoid adding cross-component dependencies unless the contract goes through `shared/`.
 - Prefer standard interfaces (MCP, REST, FHIR, DMN, BPMN) over proprietary integrations.
 - Do not put guideline-specific clinical language, thresholds, drug names, intervals, codes, or URLs in prompts or source. Look up codes rather than inventing them; report reviewer rejection patterns instead of patching clinical content into prompts or source.
+- Review findings are always computed server-side from stored artifacts, never accepted from a caller, and every artifact object key goes through `cpg_contracts.artifact_paths.validate_object_key` before a store call.
 
 ### Observability
 - All new functions that perform meaningful work (API calls, LLM invocations, data transformations, external service calls) must be traced with `@mlflow.trace` or the PHI-safe `@trace_safe`. This is not optional.

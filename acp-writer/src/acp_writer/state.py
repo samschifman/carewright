@@ -32,6 +32,9 @@ class CarePlanComposerState(TypedDict, total=False):
 
     # Phase 1: Guideline Resolver outputs
     applicable_cpgs: list[dict[str, Any]]
+    # The resolver's recorded selection (applied + not-applied, with reasons),
+    # sealed into the planning brief by the brief finalizer.
+    guideline_selection: dict[str, Any]
     applicable_dmn_models: list[dict[str, Any]]
     dmn_dependency_graph: list[list[str]]
 
@@ -89,6 +92,9 @@ class CarePlanComposerState(TypedDict, total=False):
     # Phase 2: FHIR Semantic Reviewer
     fhir_review_count: int
     fhir_review_feedback: str
+    fhir_review_status: str
+    fhir_review_reason: str | None
+    fhir_review_issues: list[dict[str, Any]]
 
     # Phase 2: FHIR Server Writer inputs/outputs
     approved: bool

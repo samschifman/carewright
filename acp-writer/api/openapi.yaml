@@ -114,7 +114,18 @@ paths:
       parameters:
         - name: source_cpg
           in: query
+          required: true
+          description: |
+            Owning guideline id. Required for every deploy that stores a model.
+            A `validate_only` request stores nothing and needs no `source_cpg`.
+          schema:
+            type: string
+        - name: expected_id
+          in: query
           required: false
+          description: |
+            The model id the caller expects the DMN to declare. A mismatch is
+            rejected with 422 `decision-model-id-mismatch` and nothing is stored.
           schema:
             type: string
         - name: validate_only
@@ -146,25 +157,34 @@ paths:
               schema:
                 $ref: "#/components/schemas/DecisionModelSummary"
         "400":
-          description: Invalid DMN XML
+          description: |
+            Invalid DMN XML (`invalid-dmn`), a missing owning guideline
+            (`source-cpg-required`), or an unsupported DMN feature.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "422":
-          description: DMN failed engine validation
+          description: |
+            DMN failed engine validation, or `expected_id` differs from the
+            model id declared by the DMN (`decision-model-id-mismatch`).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/DMNValidationError"
         "409":
-          description: Model ID belongs to a different source CPG
+          description: |
+            Model id belongs to a different source CPG
+            (`decision-model-id-collision`); pass `replace=true` to take it over.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "503":
-          description: Engine validation unavailable for validate-only requests
+          description: |
+            Engine validation unavailable (`decision-engine-unavailable`).
+            Nothing is stored unless the deployment is running with
+            `ACP_ALLOW_UNVALIDATED_DMN=true`.
           content:
             application/json:
               schema:
@@ -615,13 +635,29 @@ paths:
                   type: string
       responses:
         "200":
-          description: Status updated
+          description: >
+            Write result. `status` is the local record status: `active` only
+            after the destination confirmed the transaction, otherwise
+            `approved-undelivered`. `verification` is present for a delivered
+            write and is `verified` only when every approved reference was read
+            back from the destination.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CarePlanSummary"
+                $ref: "#/components/schemas/WriteResult"
+        "400":
+          description: The request body is not a status update this endpoint accepts
+        "403":
+          description: The signed approval record is missing, unverifiable, or bound to another artifact
+        "409":
+          description: >
+            The write was refused: `artifact-invalid`, `approval-mismatch`,
+            `destination-mismatch`, `destination-patient-missing` or
+            `destination-patient-mismatch`. No transaction is sent.
         "404":
           description: Care plan not found
+        "503":
+          description: The approval store or the signing key is unavailable
 
   /api/v1/careplans/{careplanId}/automations/publish:
     post:
@@ -631,7 +667,10 @@ paths:
       description: >
         Retries only pending or failed publication jobs. Returns the unchanged
         status of an existing terminal or approving job without replaying the
-        FHIR transaction. The response contains status metadata only.
+        FHIR transaction. A job whose post-write readback was `unavailable` is
+        read back again first and is published only if that readback is
+        `verified`; a `failed` readback is definitive and is not re-read. The
+        response contains status metadata only.
       tags: [careplans]
       parameters:
         - name: careplanId
@@ -743,13 +782,91 @@ components:
       properties:
         state:
           type: string
-          enum: [approving, pending, published, failed, withdrawn, unconfigured, not-applicable]
+          enum: [approving, pending, published, failed, withdrawn, unconfigured, not-applicable, refused]
+          description: >
+            `refused` is terminal: the startup reconciler found that an
+            interrupted approval's signed destination no longer matches this
+            deployment, so the transaction is never replayed.
         publish_attempts:
           type: integer
           minimum: 0
         configuration_reason:
           type: string
           enum: [missing-url, missing-token]
+
+    WriteVerification:
+      type: object
+      description: >
+        Post-write verification of the CarePlan, Provenance, Task and
+        DocumentReference references in the approved transaction. `verified`
+        means the checked references matched and resolved. `failed` lists
+        references that differed or could not be resolved. `unavailable` means
+        the scan could not be completed.
+      required: [status, checked]
+      properties:
+        status:
+          type: string
+          enum: [verified, failed, unavailable]
+        checked:
+          type: integer
+          minimum: 0
+        unresolved:
+          type: array
+          items:
+            type: object
+            properties:
+              from: { type: string }
+              path: { type: string }
+              reference: { type: string }
+              resourceType:
+                type: string
+                description: Present on `recovery-incomplete` entries.
+              reason:
+                type: string
+                description: >
+                  `not-found`, `missing-reference`, `unexpected-reference`,
+                  `urn-reference`, `foreign-reference`, `id-map-incomplete`,
+                  `too-many-references` or `recovery-incomplete` (startup
+                  recovery could not match this bundle entry to a resource on
+                  the destination; the plan is left unpublished).
+
+    WriteResult:
+      type: object
+      properties:
+        id: { type: string }
+        careplan_id: { type: string }
+        status:
+          type: string
+          description: >
+            Local record status; `active` only after delivery. A plan rebuilt
+            at startup from an approval the reconciler refused to replay reads
+            `refused`.
+        delivery_status:
+          type: string
+          enum: [delivered, stored_locally, draft, skipped, error]
+        identity_check:
+          type: string
+          enum: [checked, skipped]
+          description: >
+            Patient identity check against the signed approval. `checked` means
+            the target Patient matched in destination mode, or the Patient entry
+            and conditional create matched in standalone or import mode.
+            `skipped` means a destination-mode record carried no identifier hashes
+            and the check used the patient id. Recorded for audit.
+        delivery_error:
+          type: string
+          description: >
+            Stable failure code when the write did not deliver:
+            `ehr-unreachable`, `ehr-auth-failed`, `ehr-auth-rejected`,
+            `ehr-rejected`, `ehr-response-unreadable` or `ehr-response-shape`.
+        server_status_code: { type: integer }
+        fhir_server_status: { type: integer }
+        verification:
+          $ref: "#/components/schemas/WriteVerification"
+        automation_publication:
+          $ref: "#/components/schemas/AutomationPublicationStatus"
+        reviewRound: { type: integer }
+        artifactRevision: { type: string }
 
     AutomationValidationResult:
       type: object
@@ -786,7 +903,9 @@ components:
       properties:
         contract_version:
           type: string
-          default: "1.0"
+          default: "1.1"
+          enum: ["1.0", "1.1"]
+          description: Supported contract versions ("1.0" and "1.1"); the ingestion boundary rejects a missing or unsupported value.
         cpg_id:
           type: string
         title:
@@ -836,6 +955,12 @@ components:
           format: date-time
         source_cpg:
           type: string
+        engine_validated:
+          type: boolean
+          description: False only when the model was stored with the unvalidated-DMN bypass.
+        content_digest:
+          type: string
+          description: SHA-256 of the stored DMN XML, used for content reconciliation.
         category:
           type: string
           enum: [treatment, screening, monitoring, risk-assessment, diagnostic]
@@ -988,7 +1113,9 @@ components:
       properties:
         contract_version:
           type: string
-          default: "1.0"
+          default: "1.1"
+          enum: ["1.0", "1.1"]
+          description: Supported contract versions ("1.0" and "1.1"); the ingestion boundary rejects a missing or unsupported value.
         source_cpg:
           type: string
         recommendations:

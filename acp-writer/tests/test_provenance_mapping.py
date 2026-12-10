@@ -256,3 +256,157 @@ class TestPersistedGoalTarget:
         goals, _activities, _conflicts = _extract_view_from_bundle(bundle)
         assert goals[0]["target"] == "HbA1c < 7 %"
         assert "rationale" not in goals[0]
+
+
+SOURCES = {
+    "guidelines": [
+        {"cpg_id": "CPG-A", "title": "Guideline A", "version": "2026.1"},
+        {"cpg_id": "CPG-B", "title": "Guideline B"},
+    ],
+    "recommendations": [
+        {"id": "rec-a", "title": "Rec A", "section": "Section 1",
+         "page_start": 3, "page_end": 5, "content": "Text A"},
+        {"id": "rec-b", "title": "Rec B", "section": "Section 2",
+         "page_start": 9, "page_end": 9, "content": "Text B"},
+    ],
+}
+
+
+class TestSourceViews:
+    def test_activity_maps_plural_ids_guideline_and_recommendations(self):
+        pa = plan_activity_from_entry(
+            {
+                "description": "An activity",
+                "source_cpg": "CPG-A",
+                "source_recommendation_id": "rec-a",
+                "source_recommendation_ids": ["rec-a", "rec-b"],
+            },
+            0,
+            SOURCES,
+        )
+        assert pa["sourceRecommendationId"] == "rec-a"
+        assert pa["sourceRecommendationIds"] == ["rec-a", "rec-b"]
+        assert pa["sourceGuideline"] == {
+            "cpgId": "CPG-A", "title": "Guideline A", "version": "2026.1",
+        }
+        assert pa["sourceRecommendations"] == [
+            {"id": "rec-a", "title": "Rec A", "section": "Section 1",
+             "pages": "pp. 3-5", "text": "Text A"},
+            {"id": "rec-b", "title": "Rec B", "section": "Section 2",
+             "pages": "p. 9", "text": "Text B"},
+        ]
+
+    def test_goal_maps_plural_ids_guideline_and_recommendations(self):
+        pg = plan_goal_from_entry(
+            {
+                "description": "A goal",
+                "source_cpg": "CPG-A",
+                "source_recommendation_ids": ["rec-b"],
+            },
+            0,
+            SOURCES,
+        )
+        assert pg["sourceCpgId"] == "CPG-A"
+        assert pg["sourceRecommendationIds"] == ["rec-b"]
+        assert pg["sourceGuideline"]["title"] == "Guideline A"
+        assert pg["sourceRecommendations"][0]["text"] == "Text B"
+
+    def test_a_guideline_without_a_recorded_version_omits_it(self):
+        pa = plan_activity_from_entry(
+            {"description": "a", "source_cpg": "CPG-B",
+             "source_recommendation_id": "rec-a"},
+            0,
+            SOURCES,
+        )
+        # UI renders a missing version as "version not recorded".
+        assert pa["sourceGuideline"] == {"cpgId": "CPG-B", "title": "Guideline B"}
+        assert "version" not in pa["sourceGuideline"]
+
+    def test_citations_absent_from_the_sources_block_are_skipped(self):
+        pa = plan_activity_from_entry(
+            {"description": "a", "source_cpg": "CPG-A",
+             "source_recommendation_ids": ["rec-a", "never-retrieved"]},
+            0,
+            SOURCES,
+        )
+        assert pa["sourceRecommendationIds"] == ["rec-a", "never-retrieved"]
+        assert [r["id"] for r in pa["sourceRecommendations"]] == ["rec-a"]
+
+    def test_no_sources_block_keeps_the_old_fields_only(self):
+        pa = plan_activity_from_entry(
+            {"description": "a", "source_cpg": "CPG-A",
+             "source_recommendation_id": "rec-a"},
+            0,
+        )
+        assert pa["sourceCpg"] == "CPG-A"
+        assert pa["sourceGuideline"] == {"cpgId": "CPG-A"}
+
+    def test_enrich_run_detail_passes_the_brief_sources_block(self):
+        detail = {
+            "workflowData": {
+                "composerData": {"planning_brief": {
+                    "goals": [],
+                    "activities": [{
+                        "description": "An activity", "source_cpg": "CPG-A",
+                        "source_recommendation_ids": ["rec-a"],
+                    }],
+                    "sources": SOURCES,
+                }},
+                "fhirGenData": {"fhir_bundle": {"resourceType": "Bundle", "entry": []}},
+            }
+        }
+        out = enrich_run_detail(detail, phi_store=None, artifacts_store=None)
+        activity = out["carePlan"]["activities"][0]
+        assert activity["sourceGuideline"]["title"] == "Guideline A"
+        assert activity["sourceRecommendations"][0]["text"] == "Text A"
+
+
+class TestFixtureRunProvenance:
+    """Exit test: after a scripted fixture run, every activity in run detail
+    carries a guideline title and a recommendation with its source text."""
+
+    def test_every_activity_has_guideline_and_recommendation_text(self):
+        import json as _json
+
+        import acp_writer.api as api_module
+        from acp_writer.store.embedding import FakeEmbeddingProvider
+        from tests.test_allergy_pipeline import (
+            COMPLETE,
+            DATA_DIR,
+            _brief,
+            _dm2_metadata,
+            _htn_metadata,
+            _ingest_recommendations,
+            _run,
+            _workflow_data,
+        )
+
+        api_module._dynamic_models.clear()
+        api_module.init_stores(FakeEmbeddingProvider(dimensions=8))
+        try:
+            api_module._guidelines_store.register(_htn_metadata())
+            api_module._guidelines_store.register(_dm2_metadata())
+            _ingest_recommendations()
+            bundle = _json.loads(
+                (DATA_DIR / "patient-bundle-comprehensive.json").read_text()
+            )
+
+            result, _composer = _run(bundle, _brief(COMPLETE))
+
+            brief = result["planning_brief"]
+            assert "citation_gaps" not in (brief.get("automated_review") or {})
+            assert brief["sources"]["guidelines"]
+
+            from acp_writer.nodes.condition_scanner import condition_scanner
+            scanned = condition_scanner({"ips_bundle": bundle})
+            detail = enrich_run_detail(
+                {"workflowData": _workflow_data(result, scanned)}, None, None,
+            )
+            activities = detail["carePlan"]["activities"]
+            assert activities
+            for activity in activities:
+                assert activity["sourceGuideline"]["title"]
+                assert activity["sourceRecommendations"][0]["text"]
+        finally:
+            api_module._dynamic_models.clear()
+            api_module.init_stores(FakeEmbeddingProvider(dimensions=8))

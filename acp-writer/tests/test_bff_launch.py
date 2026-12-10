@@ -90,6 +90,31 @@ def begin(browser, review=False):
     return browser.server.authorize(response.headers['location'])
 
 
+def test_write_mode_follows_the_configured_write_targets(monkeypatch):
+    monkeypatch.setattr(bff, 'ACP_WRITE_TARGET_ISSUERS', '')
+    monkeypatch.setattr(bff, 'ACP_ALLOW_PATIENT_IMPORT', False)
+    assert bff._write_mode('') == 'standalone'
+    assert bff._write_mode('https://ehr.example/fhir/R4') == 'blocked'
+
+    monkeypatch.setattr(bff, 'ACP_WRITE_TARGET_ISSUERS', 'https://ehr.example/fhir/R4/')
+    assert bff._write_mode('https://ehr.example/fhir/R4') == 'destination'
+    assert bff._write_mode('https://other.example/fhir/R4') == 'blocked'
+
+    monkeypatch.setattr(bff, 'ACP_ALLOW_PATIENT_IMPORT', True)
+    assert bff._write_mode('https://other.example/fhir/R4') == 'import'
+    assert bff._write_mode('') == 'standalone'
+
+
+def test_the_patient_import_flag_is_logged_when_set(monkeypatch, caplog):
+    monkeypatch.setattr(bff, 'ACP_ALLOW_PATIENT_IMPORT', False)
+    bff.log_write_policy()
+    assert 'ACP_ALLOW_PATIENT_IMPORT' not in caplog.text
+
+    monkeypatch.setattr(bff, 'ACP_ALLOW_PATIENT_IMPORT', True)
+    bff.log_write_policy()
+    assert 'ACP_ALLOW_PATIENT_IMPORT' in caplog.text
+
+
 def callback(browser, code, state):
     return browser.get('/api/v1/launch/callback', params={'code': code, 'state': state})
 
@@ -146,6 +171,24 @@ def test_review_launch_opens_the_writer_without_starting_a_run(browser):
     assert reads == [('/fhir/R4/Patient', {'_id': 'synthetic-patient', '_summary': 'count'})]
     assert [item['runId'] for item in browser.get('/api/v1/runs').json()] == [earlier]
     assert browser.get('/api/v1/runs/' + earlier).status_code == 200
+
+
+def test_review_launch_works_when_new_runs_are_blocked_by_readiness(browser, monkeypatch):
+    monkeypatch.setattr(bff, '_artifacts_store', object())
+    monkeypatch.setattr(bff, '_library_ready', lambda: (False, []))
+
+    code, state = begin(browser)
+    response = callback(browser, code, state)
+    assert response.status_code == 503
+    assert response.json() == {'detail': {'error': 'artifacts-not-registered'}}
+    assert browser.get('/api/v1/session').status_code == 401
+
+    code, state = begin(browser, review=True)
+    response = callback(browser, code, state)
+    assert response.status_code == 302
+    assert response.headers['location'] == 'https://writer.example/runs'
+    assert browser.get('/api/v1/session').json()['runIds'] == []
+    assert bff._pending_runs == {}
 
 
 def test_review_launch_keeps_the_launch_checks(browser):

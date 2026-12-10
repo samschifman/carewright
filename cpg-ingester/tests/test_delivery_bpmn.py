@@ -27,7 +27,7 @@ def test_publishes_template_bpmn_and_latest_pointer(tmp_path):
     store = _store()
     template = _template()
     result = delivery({
-        "cpg_metadata": {"cpg_id": "SYN-HTN-2026-002"},
+        "cpg_metadata": {"cpg_id": "SYN-HTN-2026-002", "title": "Test"},
         "bpmn_results": [{
             "automation_template": template,
             "template_summary": template["summary"],
@@ -100,7 +100,7 @@ def test_acknowledged_l7_template_is_published_with_validation_note(tmp_path):
         "acknowledgement": "The care team accepted the remaining review note.",
     })
     result = delivery({
-        "cpg_metadata": {"cpg_id": "SYN-HTN-2026-002"},
+        "cpg_metadata": {"cpg_id": "SYN-HTN-2026-002", "title": "Test"},
         "bpmn_results": [{
             "escalated": False,
             "automation_template": template,

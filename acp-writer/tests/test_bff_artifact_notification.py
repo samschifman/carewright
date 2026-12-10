@@ -63,8 +63,9 @@ def test_reference_outside_published_area_is_refused_before_any_read(wired, ref,
 
     assert response.status_code == 200
     body = response.json()
-    assert body["registered"] == []
-    assert body["errors"] == [f"invalid-ref: {art_type}"]
+    assert body["status"] == "partial"
+    assert body["registered"] == 0
+    assert body["errors"] == [{"kind": art_type, "name": "m", "code": "invalid-ref"}]
     assert store.reads == []
     assert posts == []
 
@@ -78,8 +79,9 @@ def test_refused_reference_is_not_echoed_and_does_not_stop_valid_artifacts(wired
     ]})
 
     body = response.json()
-    assert body["errors"] == ["invalid-ref: unknown"]
-    assert body["registered"] == [{"type": "metadata", "ref": "published/CPG-A/metadata.json"}]
+    assert body["status"] == "partial"
+    assert body["errors"] == [{"kind": "unknown", "name": "", "code": "invalid-ref"}]
+    assert body["registered"] == 1
     # A bare key under published/ is read from the published bucket, by name.
     assert store.reads == ["cpg-artifacts:published/CPG-A/metadata.json"]
     assert len(posts) == 1

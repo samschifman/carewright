@@ -23,7 +23,15 @@ from acp_writer.planning_brief import (
 )
 from acp_writer.services.artifact_resolver import plan_conflict_from_entry
 from acp_writer.services.bff import _extract_view_from_bundle
-from acp_writer.validators.fhir_bundle_builder import build_fhir_bundle
+from acp_writer.validators.fhir_bundle_builder import build_fhir_bundle as _raw_build_fhir_bundle
+
+
+def build_fhir_bundle(brief, **kwargs):
+    kwargs.setdefault("patient_demographics", {
+        "id": "p1",
+        "identifiers": [{"system": "http://hospital.example/mrn", "value": "MRN-1"}],
+    })
+    return _raw_build_fhir_bundle(brief, **kwargs)
 
 
 def _brief_with_conflict() -> PlanningBrief:

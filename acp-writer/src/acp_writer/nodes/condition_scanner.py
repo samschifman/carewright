@@ -5,7 +5,7 @@ medications, and allergies for downstream guideline matching.
 """
 
 import logging
-from typing import Any
+from typing import Any, Iterator
 
 from acp_writer.state import CarePlanComposerState
 from cpg_contracts.tracing import trace_safe
@@ -13,6 +13,9 @@ from cpg_contracts.tracing import trace_safe
 logger = logging.getLogger(__name__)
 
 CLINICAL_STATUS_SYSTEM = "http://terminology.hl7.org/CodeSystem/condition-clinical"
+VERIFICATION_EXCLUDED = frozenset({"refuted", "entered-in-error"})
+ALLERGY_SECTION_LOINC = "48765-2"
+LIST_EMPTY_REASON_SYSTEM = "http://terminology.hl7.org/CodeSystem/list-empty-reason"
 
 
 def _get_resources(bundle: dict, resource_type: str) -> list[dict]:
@@ -46,6 +49,83 @@ def _is_active_status(resource: dict, status_field: str = "clinicalStatus") -> b
         if coding.get("code") in ("active", "recurrence", "relapse"):
             return True
     return False
+
+
+def _codeable_display(codeable_concept: dict | None, codings: list[dict]) -> str:
+    if codeable_concept and codeable_concept.get("text"):
+        return codeable_concept["text"]
+    if codings:
+        return codings[0].get("display") or codings[0].get("code") or ""
+    return ""
+
+
+def _reaction_manifestations(allergy: dict) -> list[str]:
+    manifestations: list[str] = []
+    for reaction in allergy.get("reaction") or []:
+        for manifestation in reaction.get("manifestation") or []:
+            codings = _extract_codings(manifestation)
+            display = _codeable_display(manifestation, codings)
+            if display:
+                manifestations.append(display)
+    return manifestations
+
+
+def _allergy_sections(sections: list | None) -> Iterator[dict]:
+    for section in sections or []:
+        if not isinstance(section, dict):
+            continue
+        code = section.get("code") or {}
+        if any(coding.get("code") == ALLERGY_SECTION_LOINC for coding in code.get("coding") or []):
+            yield section
+        yield from _allergy_sections(section.get("section"))
+
+
+def _extract_allergies(bundle: dict) -> list[dict]:
+    """One entry per active, non-refuted AllergyIntolerance, in bundle order."""
+    entries: list[dict] = []
+    for allergy in _get_resources(bundle, "AllergyIntolerance"):
+        if not _is_active_status(allergy):
+            continue
+        verification = allergy.get("verificationStatus") or {}
+        verification_codes = {
+            coding.get("code") for coding in verification.get("coding") or []
+        }
+        if verification_codes & VERIFICATION_EXCLUDED:
+            continue
+        code_cc = allergy.get("code") or {}
+        codings = _extract_codings(code_cc)
+        first = codings[0] if codings else {}
+        allergy_id = allergy.get("id")
+        entries.append({
+            "id": f"allergy-{len(entries) + 1}",
+            "system": first.get("system", ""),
+            "code": first.get("code", ""),
+            "display": _codeable_display(code_cc, codings),
+            "text": code_cc.get("text"),
+            "codings": codings,
+            "criticality": allergy.get("criticality"),
+            "reactions": _reaction_manifestations(allergy),
+            "reference": f"AllergyIntolerance/{allergy_id}" if allergy_id else None,
+        })
+    return entries
+
+
+@trace_safe(name="condition_scanner.allergy_status")
+def _allergy_status(bundle: dict, allergies: list[dict]) -> str:
+    if allergies:
+        return "recorded"
+    status = "none-recorded" if _get_resources(bundle, "AllergyIntolerance") else "unavailable"
+    for composition in _get_resources(bundle, "Composition"):
+        for section in _allergy_sections(composition.get("section")):
+            empty_reason = section.get("emptyReason")
+            if empty_reason and not any(
+                coding.get("code") == "nilknown"
+                and coding.get("system") in (None, LIST_EMPTY_REASON_SYSTEM)
+                for coding in empty_reason.get("coding") or []
+            ):
+                return "unavailable"
+            status = "none-recorded"
+    return status
 
 
 def _extract_patient_demographics(patient: dict, entry: dict | None = None) -> dict[str, Any]:
@@ -108,6 +188,11 @@ def condition_scanner(state: CarePlanComposerState) -> dict:
             continue
         codes = _extract_codings(condition.get("code"))
         if codes:
+            reference = (
+                f"Condition/{condition['id']}" if condition.get("id") else None
+            )
+            for entry in codes:
+                entry["reference"] = reference
             condition_codes.extend(codes)
 
     medication_codes = []
@@ -124,13 +209,8 @@ def condition_scanner(state: CarePlanComposerState) -> dict:
         if codes:
             medication_codes.extend(codes)
 
-    allergy_codes = []
-    for allergy in _get_resources(bundle, "AllergyIntolerance"):
-        if not _is_active_status(allergy):
-            continue
-        codes = _extract_codings(allergy.get("code"))
-        if codes:
-            allergy_codes.extend(codes)
+    allergy_codes = _extract_allergies(bundle)
+    demographics["allergy_status"] = _allergy_status(bundle, allergy_codes)
 
     logger.info(
         "Scanned: %d conditions, %d medications, %d allergies",

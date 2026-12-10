@@ -2,9 +2,38 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ReviewPanel } from "../ReviewPanel";
-import { carePlanView } from "@app/mocks/fixtures";
+import { advisoryFinding, blockingFinding, carePlanView } from "@app/mocks/fixtures";
+import type { CarePlanView } from "@app/api/models";
 
 describe("ReviewPanel", () => {
+  it("highlights a goal whose citation finding uses the card's synthetic id", () => {
+    const carePlan: CarePlanView = {
+      goals: [{ id: "g0", description: "Goal without a brief id", sourceCpgId: "CPG-A" }],
+      activities: [],
+      conflicts: [],
+    };
+    render(
+      <ReviewPanel
+        reviewIteration={0}
+        artifactRevision={"a".repeat(64)}
+        carePlan={carePlan}
+        findings={[{
+          id: "f".padEnd(16, "0"),
+          severity: "advisory",
+          source: "guideline",
+          code: "unverified-citation",
+          message: "This goal's citation could not be verified.",
+          subject: { kind: "goal", id: "g0" },
+        }]}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: /provenance/i })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
   it("submits an approve decision", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(<ReviewPanel reviewIteration={0} artifactRevision={"a".repeat(64)} carePlan={carePlanView} onSubmit={onSubmit} />);
@@ -196,7 +225,7 @@ it("binds the review to the displayed revision without accepting a clinician ide
   const onSubmit = vi.fn().mockResolvedValue(undefined);
   render(<ReviewPanel carePlan={carePlanView} reviewIteration={2} artifactRevision="synthetic-revision" onSubmit={onSubmit} />);
   await userEvent.click(screen.getByRole("button", { name: /approve/i }));
-  expect(onSubmit).toHaveBeenCalledWith({ decision: "approve", reviewRound: 2, artifactRevision: "synthetic-revision" });
+  expect(onSubmit).toHaveBeenCalledWith({ decision: "approve", reviewRound: 2, artifactRevision: "synthetic-revision", acknowledgedFindings: [] });
   expect(screen.queryByLabelText(/clinician name/i)).not.toBeInTheDocument();
 });
 
@@ -204,4 +233,122 @@ it("binds the review to the displayed revision without accepting a clinician ide
 it("disables approval until the current artifact binding is available", () => {
   render(<ReviewPanel carePlan={carePlanView} onSubmit={vi.fn()} />);
   expect(screen.getByRole("button", { name: /^approve$/i })).toBeDisabled();
+});
+
+describe("ReviewPanel findings gate", () => {
+  it("disables approve while a blocking finding exists", () => {
+    render(
+      <ReviewPanel
+        reviewIteration={0}
+        artifactRevision={"a".repeat(64)}
+        carePlan={carePlanView}
+        findings={[blockingFinding]}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/this plan cannot be approved/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /approve/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /request changes/i })).toBeEnabled();
+  });
+
+  it("stays disabled until every advisory finding is checked, then sends the ids", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ReviewPanel
+        reviewIteration={0}
+        artifactRevision={"a".repeat(64)}
+        carePlan={carePlanView}
+        findings={[advisoryFinding]}
+        onSubmit={onSubmit}
+      />,
+    );
+    const approve = screen.getByRole("button", { name: /approve/i });
+    expect(approve).toBeDisabled();
+    await userEvent.click(screen.getByRole("checkbox", { name: advisoryFinding.message }));
+    expect(approve).toBeEnabled();
+    await userEvent.click(approve);
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: "approve", acknowledgedFindings: [advisoryFinding.id] }),
+    );
+  });
+
+  it("does not gate request_changes on findings", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ReviewPanel
+        reviewIteration={0}
+        artifactRevision={"a".repeat(64)}
+        carePlan={carePlanView}
+        findings={[blockingFinding, advisoryFinding]}
+        onSubmit={onSubmit}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /request changes/i }));
+    await userEvent.type(screen.getByLabelText(/overall comment/i), "Change it");
+    await userEvent.click(screen.getByRole("button", { name: /submit changes/i }));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: "request_changes", comment: "Change it" }),
+    );
+  });
+  it("shows applied guidelines and keeps the not-applied list collapsed", () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ReviewPanel
+        reviewIteration={0}
+        artifactRevision={"a".repeat(64)}
+        carePlan={carePlanView}
+        guidelineSelection={{
+          applied: [{
+            cpgId: "SYN-HTN-2026-001",
+            title: "Initial Management of Hypertension",
+            version: "1.0",
+            matchBasis: "display-tokens",
+            matchedCondition: "Essential hypertension",
+          }],
+          notApplied: [{
+            cpgId: "SYN-DECOY-2026-001",
+            title: "Essential Tremor Management",
+            reason: "no-matching-condition",
+          }],
+        }}
+        onSubmit={onSubmit}
+      />,
+    );
+    expect(screen.getByText("Guidelines")).toBeInTheDocument();
+    expect(
+      screen.getByText(/matches the guideline's stated scope/),
+    ).toBeInTheDocument();
+    const summary = screen.getByText(/Not applied \(1\)/);
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    expect(
+      screen.getByText(/Essential Tremor Management — no-matching-condition/),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("ReviewPanel provenance highlight", () => {
+  it("opens the cited item's provenance when the brief carries a citation finding", () => {
+    const citation = {
+      id: "c1t000000000000a",
+      severity: "advisory" as const,
+      source: "guideline",
+      code: "unverified-citation",
+      message: "A goal cites a recommendation that was not verified.",
+      detail: ["unknown-recommendation"],
+      subject: { kind: "goal", id: "g1" },
+    };
+    render(
+      <ReviewPanel
+        reviewIteration={0}
+        artifactRevision={"a".repeat(64)}
+        carePlan={carePlanView}
+        findings={[citation]}
+        onSubmit={vi.fn()}
+      />,
+    );
+    const buttons = screen.getAllByRole("button", { name: /provenance/i });
+    // goal g1 is cited by the finding → open; activity a1 is not → closed.
+    expect(buttons[0]).toHaveAttribute("aria-expanded", "true");
+    expect(buttons[1]).toHaveAttribute("aria-expanded", "false");
+  });
 });

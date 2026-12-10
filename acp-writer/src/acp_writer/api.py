@@ -4,11 +4,13 @@ import base64
 import json
 import logging
 import os
+import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 import mlflow
 import requests
+from acp_writer.decision_registry import DeployError, deploy_model, log_engine_policy
 from acp_writer.services.automation_registry import AutomationRegistry
 from acp_writer.services.automation_registry import router as automation_registry_router
 from acp_writer.store.embedding import (
@@ -20,12 +22,15 @@ from acp_writer.store.vector_store import InMemoryVectorStore, VectorStore
 from acp_writer.tools.dmn_evaluation import DmnEngineError
 from cpg_contracts import (
     CPGMetadata,
+    ContractVersionError,
     DecisionModelSummary,
     DecisionVariable,
     Recommendation,
     RecommendationBundle,
     RecommendationSearchRequest,
+    SUPPORTED_CONTRACT_VERSIONS,
     decision_model_id,
+    require_supported_contract_version,
 )
 from cpg_contracts.automation.catalog import load_catalog
 from cpg_contracts.automation.compiler import (
@@ -91,6 +96,7 @@ async def startup():
         datefmt="%H:%M:%S",
         force=True,
     )
+    log_engine_policy(logger)
     from acp_writer.services.automation_publisher import get_publisher
 
     get_publisher().reconcile_on_start()
@@ -123,7 +129,7 @@ def _extract_codes(input_data_el: ET.Element) -> list[str]:
     ext = input_data_el.find("{*}extensionElements")
     if ext is not None:
         for child in ext:
-            if child.tag.rsplit("}", 1)[-1] == "extraction":
+            if child.tag.rsplit("}", 1)[-1] in ("extraction", "unit"):
                 continue
             system = child.get("system", "")
             code = child.get("code", "")
@@ -139,6 +145,19 @@ def _extract_codes(input_data_el: ET.Element) -> list[str]:
                 codes.append(f"{system}|{code}")
 
     return codes
+
+
+def _extract_unit(input_data_el: ET.Element) -> str | None:
+    """Read a declared input unit from ``<acp:unit code="..."/>``."""
+    ext = input_data_el.find("{*}extensionElements")
+    if ext is None:
+        return None
+    for child in ext:
+        if child.tag.rsplit("}", 1)[-1] != "unit":
+            continue
+        code = (child.get("code") or "").strip()
+        return code or None
+    return None
 
 
 def _extract_description(input_data_el: ET.Element) -> str | None:
@@ -172,7 +191,10 @@ def _parse_dmn_metadata(dmn_xml: str) -> DecisionModelSummary:
     model_name = root.get("name", "unknown")
     stable_id = decision_model_id(model_name)
     root_id = root.get("id")
-    model_id = root_id if root_id == stable_id else stable_id
+    if isinstance(root_id, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", root_id):
+        model_id = root_id
+    else:
+        model_id = stable_id
 
     inputs = []
     for input_data in root.findall("{*}inputData"):
@@ -181,12 +203,14 @@ def _parse_dmn_metadata(dmn_xml: str) -> DecisionModelSummary:
             codes = _extract_codes(input_data)
             desc = _extract_description(input_data)
             extraction = _extract_extraction(input_data)
+            unit = _extract_unit(input_data)
             inputs.append(DecisionVariable(
                 name=var.get("name", ""),
                 type=var.get("typeRef", "string"),
                 codes=codes or None,
                 description=desc,
                 extraction=extraction,
+                unit=unit,
             ))
 
     if not inputs:
@@ -245,9 +269,8 @@ def _evaluate_jit(dmn_xml: str, inputs: dict) -> dict:
 def _validate_dmn_with_engine(dmn_xml: str) -> dict | None:
     """Validate DMN with KIE, returning ``None`` when the engine is unavailable.
 
-    Deployment remains available when the optional decision engine is down. The
-    caller distinguishes that fail-open path from an engine response with
-    ``valid: false`` and rejects only the latter.
+    ``None`` means "engine unreachable", not "valid". The deploy policy refuses
+    to store a model in that case unless ``ACP_ALLOW_UNVALIDATED_DMN`` is set.
     """
     dmn_b64 = base64.b64encode(dmn_xml.encode()).decode()
     try:
@@ -257,7 +280,7 @@ def _validate_dmn_with_engine(dmn_xml: str) -> dict | None:
             timeout=30,
         )
     except (requests.ConnectionError, requests.Timeout) as exc:
-        logger.warning('DMN engine validation unavailable; accepting model provisionally exception_type=%s (details redacted)', type(exc).__name__)
+        logger.warning('DMN engine validation unavailable exception_type=%s (details redacted)', type(exc).__name__)
         return None
     except requests.RequestException as exc:
         logger.error('DMN engine validation request failed exception_type=%s (details redacted)', type(exc).__name__)
@@ -630,6 +653,8 @@ def retry_automation_publication(careplan_id: str):
     result = get_publisher().retry(careplan_id)
     if result is None:
         raise HTTPException(status_code=404, detail="No publication job found")
+    from acp_writer.nodes.fhir_server_writer import apply_retry_result_to_care_plan
+    apply_retry_result_to_care_plan(careplan_id, result)
     return publication_status_view(result)
 
 
@@ -653,51 +678,36 @@ async def deploy_decision_model(
     source_cpg: str | None = None,
     validate_only: bool = False,
     replace: bool = False,
+    expected_id: str | None = None,
 ):
-    content_type = request.headers.get("content-type", "")
     body = await request.body()
     dmn_xml = body.decode("utf-8")
-
     try:
-        summary = normalize_decision_model_summary(_parse_dmn_metadata(dmn_xml))
-    except ET.ParseError as e:
-        raise HTTPException(status_code=400, detail=f"Invalid DMN XML: {e}")
-
-    validation = _validate_dmn_with_engine(dmn_xml)
-    if validation is not None and not validation.get("valid", False):
-        return _validation_failure_response(validation)
+        result = deploy_model(
+            dmn_xml,
+            source_cpg=source_cpg,
+            replace=replace,
+            validate_only=validate_only,
+            expected_id=expected_id,
+            models=_dynamic_models,
+            parse=lambda xml: normalize_decision_model_summary(_parse_dmn_metadata(xml)),
+            validate=_validate_dmn_with_engine,
+        )
+    except DeployError as exc:
+        return JSONResponse(status_code=exc.status, content=exc.body)
     if validate_only:
-        if validation is None:
-            raise HTTPException(status_code=503, detail="Decision engine validation unavailable")
-        return JSONResponse(status_code=200, content=validation)
-
-    if source_cpg:
-        summary.source_cpg = source_cpg
-
-    existing = _dynamic_models.get(summary.id)
-    if (existing and source_cpg and existing["summary"].source_cpg
-            and existing["summary"].source_cpg != source_cpg and not replace):
-        logger.warning("Rejecting model id collision: %s (%s vs %s)", summary.id,
-                       existing["summary"].source_cpg, source_cpg)
-        return JSONResponse(status_code=409, content={
-            "error": "Decision model id already belongs to another source CPG",
-            "model_id": summary.id,
-            "existing_source_cpg": existing["summary"].source_cpg,
-            "source_cpg": source_cpg,
-        })
-
-    _dynamic_models[summary.id] = {
-        "summary": summary,
-        "dmn_xml": dmn_xml,
-    }
-
-    logger.info("Deployed decision model: %s (%s, source_cpg=%s)", summary.name, summary.id, source_cpg)
-    return summary.model_dump(mode="json")
+        return JSONResponse(status_code=200, content=result)
+    return result
 
 
 @app.get("/api/v1/decisions/models")
 def list_decision_models():
-    return [m["summary"].model_dump(mode="json") for m in _dynamic_models.values()]
+    return [
+        {**m["summary"].model_dump(mode="json"),
+         "engine_validated": m.get("engine_validated", True),
+         "content_digest": m.get("content_digest")}
+        for m in _dynamic_models.values()
+    ]
 
 
 @app.get("/api/v1/decisions/models/{model_id}")
@@ -744,9 +754,15 @@ async def evaluate_decision(model_id: str, request: Request):
 async def register_guideline(request: Request):
     data = await request.json()
     try:
+        require_supported_contract_version(data)
+    except ContractVersionError as exc:
+        return JSONResponse(status_code=422, content={
+            "error": exc.code, "supported": sorted(SUPPORTED_CONTRACT_VERSIONS),
+        })
+    try:
         metadata = CPGMetadata.model_validate(data)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid CPG metadata: {e}")
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "invalid-payload"})
     result = _guidelines_store.register(metadata)
     return result.model_dump(mode="json")
 
@@ -788,9 +804,15 @@ async def ingest_recommendation(request: Request):
 async def ingest_recommendation_batch(request: Request):
     data = await request.json()
     try:
+        require_supported_contract_version(data)
+    except ContractVersionError as exc:
+        return JSONResponse(status_code=422, content={
+            "error": exc.code, "supported": sorted(SUPPORTED_CONTRACT_VERSIONS),
+        })
+    try:
         bundle = RecommendationBundle.model_validate(data)
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Invalid recommendation bundle: {e}")
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "invalid-payload"})
     _vector_store.add_batch(bundle.recommendations)
     return {
         "source_cpg": bundle.source_cpg,

@@ -13,5 +13,6 @@ User-facing documentation for the CPG-to-Actionable Care Plans system.
 | [Clinical Data Question Answering](clinical-data-qa.md) | How acp-writer extracts patient data from FHIR IPS bundles — layered resolution, temporal primitives, benchmarking |
 | [AI Transparency on FHIR](ai-transparency.md) | How acp-writer labels and traces AI-produced care plans (AI-Device/Provenance/InputPrompt/ModelCard, AIAST, AIconfidence) and records plan-level conflicts as Provenance resources |
 | [Automation templates and publication](automation.md) | How CPG automation templates are reviewed, selected, and published; current service limits and configuration |
+| [Review safeguards](review-safeguards.md) | Review findings and severities, what approval requires, guideline selection, allergies, units, decision deployment rules, contract versions, object keys, and delivered-versus-verified writes |
 
 For internal development documentation (design docs, spikes, project plan), see [`dev_docs/`](../dev_docs/).

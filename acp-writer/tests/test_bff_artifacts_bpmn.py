@@ -30,10 +30,8 @@ def test_notification_registers_bpmn_with_source_cpg(monkeypatch):
     )
 
     assert response.status_code == 200
-    assert response.json()["registered"] == [{
-        "type": "bpmn",
-        "ref": "cpg-artifacts:published/CPG-A/bpmn/x/y.template.json",
-    }]
+    assert response.json()["registered"] == 1
+    assert response.json()["errors"] == []
     assert calls[0][0][0].endswith("/api/v1/automation/templates")
     assert calls[0][1]["params"] == {"source_cpg": "CPG-A"}
 
@@ -41,16 +39,13 @@ def test_notification_registers_bpmn_with_source_cpg(monkeypatch):
 def test_startup_reload_registers_each_versioned_template(monkeypatch):
     class Client:
         def list_objects_v2(self, **kwargs):
-            prefix = kwargs["Prefix"]
-            if kwargs.get("Delimiter"):
-                return {"CommonPrefixes": [{"Prefix": "published/CPG-A/"}]}
-            if prefix.endswith("bpmn/"):
-                return {"Contents": [
-                    {"Key": "published/CPG-A/bpmn/tpl/111111111111.template.json"},
-                    {"Key": "published/CPG-A/bpmn/tpl/222222222222.template.json"},
-                    {"Key": "published/CPG-A/bpmn/tpl/latest.json"},
-                ]}
-            return {"Contents": []}
+            assert kwargs["Prefix"] == "published/"
+            return {"Contents": [
+                {"Key": "published/CPG-A/metadata.json"},
+                {"Key": "published/CPG-A/bpmn/tpl/111111111111.template.json"},
+                {"Key": "published/CPG-A/bpmn/tpl/222222222222.template.json"},
+                {"Key": "published/CPG-A/bpmn/tpl/latest.json"},
+            ]}
 
     class Store(_ArtifactStore):
         def _get_client(self):
@@ -62,11 +57,17 @@ def test_startup_reload_registers_each_versioned_template(monkeypatch):
             return super().get(ref)
 
     registered = []
+
+    def register_template(ref, cpg_id):
+        registered.append((ref, cpg_id))
+        version = ref.rsplit("/", 1)[-1].removesuffix(".template.json")
+        return {"template_id": "tpl", "version": version}
+
     monkeypatch.setattr(bff, "_artifacts_store", Store())
     monkeypatch.setattr(bff, "_register_metadata", lambda ref: None)
     monkeypatch.setattr(bff, "_register_dmn_model", lambda *args: None)
     monkeypatch.setattr(bff, "_register_recommendations", lambda *args: None)
-    monkeypatch.setattr(bff, "_register_automation_template", lambda ref, cpg_id: registered.append((ref, cpg_id)))
+    monkeypatch.setattr(bff, "_register_automation_template", register_template)
 
     bff._reload_cpg_artifacts()
 

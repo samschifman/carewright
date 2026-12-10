@@ -339,7 +339,13 @@ class SonataFlowClient:
         resp.raise_for_status()
         return resp.json()
 
-    async def start_workflow(self, ips_ref: str, patient_name: str, business_key: str | None = None) -> dict:
+    async def start_workflow(
+        self,
+        ips_ref: str,
+        patient_name: str,
+        business_key: str | None = None,
+        patient_in_destination: bool = False,
+    ) -> dict:
         params = {}
         if business_key:
             params["businessKey"] = business_key
@@ -350,6 +356,7 @@ class SonataFlowClient:
                 "ips_ref": ips_ref,
                 "patient_name": patient_name,
                 "created_at": datetime.now(timezone.utc).isoformat(),
+                "patient_in_destination": patient_in_destination,
             },
             headers={"Content-Type": "application/json"},
             timeout=120,

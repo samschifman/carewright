@@ -33,6 +33,12 @@ from acp_writer.tools.temporal_queries import (
     observations_in_window,
     rate_of_change,
 )
+from acp_writer.tools.units import (
+    NOT_APPLICABLE,
+    NOT_DECLARED,
+    resolve_unit,
+    withholds,
+)
 from cpg_contracts import Extraction
 from cpg_contracts.tracing import trace_safe
 from pydantic import ValidationError
@@ -77,28 +83,33 @@ def _infer_resource_kind(var_name: str, var_type: str) -> str:
 
 def _try_extract_by_code(
     ips_bundle: dict, system: str, code: str, var_type: str,
-) -> tuple[Any, str | None]:
+) -> tuple[Any, str | None, dict]:
     """Try extracting a value from the IPS using a system|code pair."""
     is_boolean = var_type.lower() == "boolean" if var_type else False
 
     if is_boolean and system in _CONDITION_SYSTEMS:
         result = extract_condition(ips_bundle, system, code)
-        return result.found, result.fhir_reference
+        return result.found, result.fhir_reference, {}
 
     if is_boolean and system in _MEDICATION_SYSTEMS:
         result = extract_medication(ips_bundle, system, code)
-        return result.found, result.fhir_reference
+        return result.found, result.fhir_reference, {}
 
     result = extract_observation(ips_bundle, system, code)
     if result.found:
-        return result.value, result.fhir_reference
+        return result.value, result.fhir_reference, {
+            "unit": result.unit,
+            "unit_code": result.unit_code,
+            "unit_system": result.unit_system,
+            "observation_backed": True,
+        }
 
     if not is_boolean:
         result = extract_condition(ips_bundle, system, code)
         if result.found:
-            return result.found, result.fhir_reference
+            return result.found, result.fhir_reference, {}
 
-    return None, None
+    return None, None, {}
 
 
 @trace_safe(name="dmn_extract_via_pipeline")
@@ -142,6 +153,10 @@ def _extract_via_pipeline(
             ips_bundle, code_tokens=code_tokens, display_terms=display_terms,
         )
         if obs_result.found:
+            audit["unit"] = obs_result.unit
+            audit["unit_code"] = obs_result.unit_code
+            audit["unit_system"] = obs_result.unit_system
+            audit["observation_backed"] = True
             return obs_result.value, obs_result.fhir_reference, audit
         return None, None, audit
 
@@ -169,14 +184,90 @@ def _extract_via_pipeline(
     return None, None, audit
 
 
+_OWN_QUANTITY = ("observations_in_window", "rate_of_change")
+
+
+def _temporal_observations(
+    function: str,
+    observations: list,
+    duration: str,
+    reference_date: date,
+) -> list:
+    from acp_writer.tools.temporal_queries import (
+        _filter_window,
+        _parse_duration,
+        _reference_datetime,
+    )
+
+    if function in ("observations_in_window", "observation_count", "rate_of_change"):
+        return _filter_window(observations, _parse_duration(duration), reference_date)
+    if function == "consecutive_above":
+        ref = _reference_datetime(reference_date)
+        return [
+            o for o in observations
+            if o.has_date and o.effective_dt is not None and o.effective_dt <= ref
+        ]
+    return []
+
+
+def _resolved_index(observations: list, code: str, expected: str) -> tuple[Any, int, bool]:
+    """Resolve every observation against ``expected``; return (index, excluded, converted)."""
+    from acp_writer.tools.temporal_index import IndexedObservation
+
+    resolved: list[IndexedObservation] = []
+    excluded = 0
+    converted = False
+    for obs in observations:
+        resolution = resolve_unit(
+            obs.value,
+            unit=obs.unit,
+            unit_code=obs.unit_code,
+            unit_system=obs.unit_system,
+            expected=expected,
+            code_token=code,
+        )
+        if withholds(resolution):
+            excluded += 1
+            continue
+        if resolution["status"] == "converted":
+            converted = True
+        resolved.append(IndexedObservation(
+            effective_dt=obs.effective_dt,
+            value=resolution["value"],
+            unit=expected,
+            fhir_reference=obs.fhir_reference,
+            has_date=obs.has_date,
+        ))
+    index = TemporalIndex(observations={code: resolved})
+    return index, excluded, converted
+
+
+def _source_summary(observations: list) -> dict:
+    values = [o.value for o in observations]
+    units = [o.unit or o.unit_code for o in observations]
+    distinct = sorted({u for u in units if u})
+    return {
+        "source_value": values[0] if len(values) == 1 else values,
+        "source_unit": distinct[0] if len(distinct) == 1 else ("mixed" if distinct else None),
+        "observed": [
+            f"{o.value} {o.unit or o.unit_code or 'no-unit'}" for o in observations
+        ],
+    }
+
+
 @trace_safe(name="dmn_extract_temporal")
 def _extract_temporal(
     ips_bundle: dict,
     extraction: dict,
     temporal_index: TemporalIndex,
     reference_date: str | date | None,
+    declared_unit: str | None = None,
 ) -> tuple[Any, list[str], dict]:
     """Execute an explicitly annotated temporal extraction."""
+    raw_params = extraction.get("params")
+    if extraction.get("function") == "rate_of_change" and isinstance(raw_params, dict):
+        # Older runtime inputs can omit the rate window even though new models declare it.
+        extraction = {**extraction, "params": {"duration": "P1Y", **raw_params}}
     try:
         contract = Extraction.model_validate(extraction)
     except ValidationError as exc:
@@ -188,6 +279,7 @@ def _extract_temporal(
         }
     function = contract.function
     params = contract.params
+    duration = params.get("duration", "P12M")
     audit = {
         "match_basis": "decision_variable_extraction",
         "extraction": extraction,
@@ -203,27 +295,55 @@ def _extract_temporal(
         resolved_date = reference_date or datetime.now(timezone.utc).date()
 
     code = params.get("code", "")
+
+    params_unit = params.get("unit")
+    effective_unit: str | None = None
+    unit_status = NOT_DECLARED
+    if function in _OWN_QUANTITY:
+        effective_unit = params_unit or declared_unit
+    elif function in ("observation_count", "consecutive_above"):
+        effective_unit = params_unit
+        if declared_unit and not params_unit:
+            unit_status = NOT_APPLICABLE
+    audit["unit_status"] = unit_status
+    audit["expected_unit"] = effective_unit
+
+    query_index = temporal_index
+    if effective_unit:
+        observations = _temporal_observations(
+            function, temporal_index.get_observations(code), duration, resolved_date,
+        )
+        query_index, excluded, converted = _resolved_index(observations, code, effective_unit)
+        if excluded:
+            audit["unit_status"] = "unsupported"
+            audit["excluded_observations"] = excluded
+            audit.update(_source_summary(observations))
+            audit["degraded"] = True
+            return None, [], audit
+        audit["unit_status"] = "converted" if converted else "match"
+        audit.update(_source_summary(observations))
+
     try:
         if function == "observations_in_window":
             result = observations_in_window(
-                temporal_index, code, params.get("duration", "P12M"), resolved_date,
+                query_index, code, duration, resolved_date,
             )
         elif function == "observation_count":
             result = observation_count(
-                temporal_index, code, params.get("duration", "P12M"), resolved_date,
+                query_index, code, duration, resolved_date,
                 threshold=params.get("threshold"), comparator=params.get("comparator"),
             )
         elif function == "consecutive_above":
             result = consecutive_above(
-                temporal_index, code, params.get("threshold", 0), resolved_date,
+                query_index, code, params.get("threshold", 0), resolved_date,
             )
         elif function == "rate_of_change":
             result = rate_of_change(
-                temporal_index, code, params.get("duration", "P1Y"), resolved_date,
+                query_index, code, duration, resolved_date,
             )
         else:
             result = cross_resource_temporal(
-                temporal_index, ips_bundle, params.get("anchor_code", ""),
+                query_index, ips_bundle, params.get("anchor_code", ""),
                 params.get("target_code", ""), params.get("window", "P14D"),
             )
     except (TypeError, ValueError, KeyError) as exc:
@@ -233,7 +353,36 @@ def _extract_temporal(
 
     audit["data_quality"] = result.data_quality
     audit["insufficient_data"] = result.insufficient_data
+    if not effective_unit:
+        observation_backed = function in _OWN_QUANTITY and result.found
+        if function == "observation_count":
+            observation_backed = params.get("threshold") is not None and params.get("comparator")
+        elif function == "consecutive_above":
+            observation_backed = result.found
+        if observation_backed:
+            compared = _temporal_observations(
+                function, temporal_index.get_observations(code), duration, resolved_date,
+            )
+            audit["observation_backed"] = True
+            audit.update(_source_summary(compared))
+    elif function in _OWN_QUANTITY:
+        audit["observation_backed"] = False
     return result.value, result.provenance, audit
+
+
+def _prior_output_match(model_output: dict, key: str) -> tuple[bool, Any]:
+    """Return the value a prior model's outputs offer for an input key."""
+    for decision_name, decision_val in model_output.items():
+        if isinstance(decision_val, dict):
+            for field_name, field_val in decision_val.items():
+                if field_name.lower() == key:
+                    return True, field_val
+                composite = f"{decision_name} {field_name}".lower()
+                if composite == key or field_name.lower() in key:
+                    return True, field_val
+        elif decision_name.lower() == key:
+            return True, decision_val
+    return False, None
 
 
 @trace_safe(name="dmn_resolve_input")
@@ -245,6 +394,9 @@ def _extract_input_value(
     inventory: Any = None, llm_client: Any = None,
     extraction: dict | None = None,
     temporal_index: TemporalIndex | None = None,
+    source_cpg: str | None = None,
+    prior_sources: dict[str, str | None] | None = None,
+    unit: str | None = None,
 ) -> tuple[Any, str | list[str] | None, dict]:
     """Extract a DMN input value — prior results, codes, then pipeline."""
     key = re.sub(r"([a-z])([A-Z])", r"\1 \2", var_name).lower().strip()
@@ -254,40 +406,119 @@ def _extract_input_value(
         temporal_index = temporal_index or build_temporal_index(ips_bundle)
         value, ref, temporal_audit = _extract_temporal(
             ips_bundle, extraction, temporal_index, reference_date,
+            declared_unit=unit,
         )
         return value, ref, temporal_audit
 
-    for model_output in prior_results.values():
-        for decision_name, decision_val in model_output.items():
-            if isinstance(decision_val, dict):
-                for field_name, field_val in decision_val.items():
-                    if field_name.lower() == key:
-                        return field_val, None, {"match_basis": "prior_dmn"}
-                    composite = f"{decision_name} {field_name}".lower()
-                    if composite == key or field_name.lower() in key:
-                        return field_val, None, {"match_basis": "prior_dmn"}
-            elif decision_name.lower() == key:
-                return decision_val, None, {"match_basis": "prior_dmn"}
+    sources = prior_sources or {}
+    matches: dict[str, Any] = {}
+    for prior_id, model_output in prior_results.items():
+        if sources.get(prior_id) != source_cpg:
+            continue
+        matched, value = _prior_output_match(model_output, key)
+        if matched:
+            matches[prior_id] = value
+    if len(matches) == 1:
+        if unit:
+            return None, None, {
+                "match_basis": "prior_dmn",
+                "unit_status": "unsupported",
+                "reason": "prior-output-has-no-unit",
+                "expected_unit": unit,
+                "degraded": True,
+            }
+        return next(iter(matches.values())), None, {"match_basis": "prior_dmn"}
+    if len(matches) > 1:
+        return None, None, {
+            "match_basis": None,
+            "degraded": True,
+            "reason": "ambiguous-prior-output",
+        }
 
     if codes:
         for code_token in codes:
             if "|" in code_token:
                 system, code = code_token.rsplit("|", 1)
-                value, ref = _try_extract_by_code(ips_bundle, system, code, var_type)
+                value, ref, meta = _try_extract_by_code(
+                    ips_bundle, system, code, var_type,
+                )
                 if value is not None:
-                    return value, ref, {"match_basis": "decision_variable_codes"}
+                    return _unit_checked(
+                        value, ref, meta, unit, code_token,
+                        match_basis="decision_variable_codes",
+                    )
 
     if inventory is not None:
         value, ref, audit = _extract_via_pipeline(
             ips_bundle, var_name, var_type, inventory, llm_client, reference_date,
         )
         if value is not None:
-            return value, ref, audit
+            return _unit_checked(
+                value, ref, audit, unit, None,
+                match_basis=audit.get("match_basis"),
+            )
         if audit.get("match_basis") == "definitive_miss":
             return False, None, audit
 
     logger.warning("Could not extract value for DMN input: %s (type: %s)", var_name, var_type)
     return None, None, {"match_basis": None, "degraded": audit.get("degraded", False)}
+
+
+def _unit_checked(
+    value: Any,
+    ref: Any,
+    meta: dict,
+    expected: str | None,
+    code_token: str | None,
+    *,
+    match_basis: str | None,
+) -> tuple[Any, Any, dict]:
+    """Apply the declared-unit rule to a resolved value and record the audit."""
+    audit = {k: v for k, v in (meta or {}).items() if k not in ("unit", "unit_code", "unit_system")}
+    audit["match_basis"] = match_basis
+    observation_backed = audit.pop("observation_backed", False) and (
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+    )
+    if expected:
+        resolution = resolve_unit(
+            value,
+            unit=meta.get("unit"),
+            unit_code=meta.get("unit_code"),
+            unit_system=meta.get("unit_system"),
+            expected=expected,
+            code_token=code_token,
+        )
+        audit.update({
+            "unit_status": resolution["status"],
+            "source_value": resolution["source_value"],
+            "source_unit": resolution["source_unit"],
+            "expected_unit": resolution["expected_unit"],
+        })
+        if withholds(resolution):
+            audit["degraded"] = True
+            return None, ref, audit
+        return resolution["value"], ref, audit
+
+    source_unit = meta.get("unit") or meta.get("unit_code")
+    if observation_backed or source_unit:
+        resolution = resolve_unit(
+            value,
+            unit=meta.get("unit"),
+            unit_code=meta.get("unit_code"),
+            unit_system=meta.get("unit_system"),
+            expected=None,
+            code_token=code_token,
+        )
+        audit.update({
+            "unit_status": resolution["status"],
+            "source_value": resolution["source_value"],
+            "source_unit": resolution["source_unit"],
+            "expected_unit": None,
+            "observed": [f"{value} {source_unit or 'no-unit'}"],
+        })
+        if observation_backed:
+            audit["observation_backed"] = True
+    return value, ref, audit
 
 
 @trace_safe(name="dmn_resolve_inputs")
@@ -299,6 +530,8 @@ def resolve_inputs(
     llm_client: Any = None,
     reference_date: str | None = None,
     temporal_index: TemporalIndex | None = None,
+    source_cpg: str | None = None,
+    prior_sources: dict[str, str | None] | None = None,
 ) -> tuple[dict[str, Any], list[str], dict[str, dict]]:
     """Resolve all inputs for one DMN model.
 
@@ -317,6 +550,9 @@ def resolve_inputs(
             llm_client=llm_client,
             extraction=var.get("extraction"),
             temporal_index=temporal_index,
+            source_cpg=source_cpg,
+            prior_sources=prior_sources,
+            unit=var.get("unit"),
         )
         if value is not None:
             inputs[var["name"]] = value
@@ -365,6 +601,7 @@ def dmn_executor(state: CarePlanComposerState) -> dict:
     evaluation_client = get_evaluation_client(state)
 
     model_map = {m["id"]: m for m in applicable_models}
+    prior_sources = {m["id"]: m.get("source_cpg") for m in applicable_models}
     prior_results: dict[str, dict] = {}
     audit_trail: list[dict[str, Any]] = []
 
@@ -388,6 +625,8 @@ def dmn_executor(state: CarePlanComposerState) -> dict:
             llm_client=llm_client,
             reference_date=today,
             temporal_index=temporal_index,
+            source_cpg=model_info.get("source_cpg"),
+            prior_sources=prior_sources,
         )
 
         logger.info('Evaluating DMN model model_id=%s', model_id)
@@ -399,6 +638,7 @@ def dmn_executor(state: CarePlanComposerState) -> dict:
             audit_trail.append({
                 "model_id": model_id,
                 "model_name": model_info.get("name", model_id),
+                "source_cpg": model_info.get("source_cpg"),
                 "inputs": inputs,
                 "outputs": result,
                 "fhir_references": fhir_refs,
@@ -412,6 +652,7 @@ def dmn_executor(state: CarePlanComposerState) -> dict:
             audit_trail.append({
                 "model_id": model_id,
                 "model_name": model_info.get("name", model_id),
+                "source_cpg": model_info.get("source_cpg"),
                 "inputs": inputs,
                 "outputs": {},
                 "fhir_references": fhir_refs,
@@ -425,6 +666,7 @@ def dmn_executor(state: CarePlanComposerState) -> dict:
             audit_trail.append({
                 "model_id": model_id,
                 "model_name": model_info.get("name", model_id),
+                "source_cpg": model_info.get("source_cpg"),
                 "inputs": inputs,
                 "outputs": {},
                 "fhir_references": fhir_refs,
@@ -440,6 +682,7 @@ def dmn_executor(state: CarePlanComposerState) -> dict:
             audit_trail.append({
                 "model_id": model_id,
                 "model_name": model_info.get("name", model_id),
+                "source_cpg": model_info.get("source_cpg"),
                 "inputs": inputs,
                 "outputs": {},
                 "fhir_references": fhir_refs,

@@ -12,10 +12,19 @@ import {
   StackItem,
   TextArea,
 } from "@patternfly/react-core";
-import type { CarePlanView, ReviewAction } from "@app/api/models";
+import type {
+  CarePlanView,
+  DecisionSummary,
+  ReviewAction,
+  ReviewFinding,
+  RunDetail,
+  SafetyReview,
+} from "@app/api/models";
 import { GoalCard } from "./GoalCard";
 import { ActivityCard } from "./ActivityCard";
 import { ConflictAlert, orderConflicts } from "./ConflictAlert";
+import { DecisionInputs } from "./DecisionInputs";
+import { ReviewFindings } from "./ReviewFindings";
 
 // Silent auto-retry cadence for a submitted review while it waits for the engine
 // to consume the event (see the loop in ReviewPanel). Tweak freely: round-
@@ -30,6 +39,10 @@ interface ReviewPanelProps {
   reviewIteration?: number;
   artifactRevision?: string;
   previousFeedback?: ReviewAction | null;
+  findings?: ReviewFinding[];
+  guidelineSelection?: RunDetail["guidelineSelection"];
+  safetyReview?: SafetyReview;
+  decisions?: DecisionSummary[];
   onSubmit: (action: ReviewAction) => Promise<void>;
 }
 
@@ -38,6 +51,10 @@ export function ReviewPanel({
   reviewIteration,
   artifactRevision,
   previousFeedback,
+  findings = [],
+  guidelineSelection,
+  safetyReview,
+  decisions = [],
   onSubmit,
 }: ReviewPanelProps) {
   const [mode, setMode] = useState<"idle" | "changes">("idle");
@@ -58,10 +75,23 @@ export function ReviewPanel({
   // discarded stale one — never a double-apply, never approval of unseen content.
   const [stalled, setStalled] = useState(false);
   const [lastAction, setLastAction] = useState<ReviewAction | null>(null);
+  const [acknowledged, setAcknowledged] = useState<string[]>([]);
 
   const goals = carePlan.goals ?? [];
   const activities = carePlan.activities ?? [];
   const conflicts = carePlan.conflicts ?? [];
+  const blocking = findings.some((item) => item.severity === "blocking");
+  const advisoryIds = findings
+    .filter((item) => item.severity === "advisory")
+    .map((item) => item.id);
+  const allAcknowledged = advisoryIds.every((id) => acknowledged.includes(id));
+  const hasCitationFinding = (kind: "goal" | "activity", id: string) =>
+    findings.some(
+      (finding) =>
+        finding.code === "unverified-citation" &&
+        finding.subject?.kind === kind &&
+        finding.subject?.id === id,
+    );
 
   const submitting = phase === "submitting";
 
@@ -144,10 +174,69 @@ export function ReviewPanel({
           {orderConflicts(conflicts).map((c) => (
             <StackItem key={c.id}><ConflictAlert conflict={c} /></StackItem>
           ))}
+          {guidelineSelection && (
+            <StackItem>
+              <strong>Guidelines</strong>
+              {(guidelineSelection.applied ?? []).map((guideline) => (
+                <p key={guideline.cpgId}>
+                  Applied because the patient's condition '{guideline.matchedCondition}'
+                  {" "}matches the guideline's stated scope
+                  {guideline.title ? ` (${guideline.title})` : ""}.
+                </p>
+              ))}
+              {(guidelineSelection.notApplied ?? []).length > 0 && (
+                <details>
+                  <summary>
+                    Not applied ({(guidelineSelection.notApplied ?? []).length})
+                  </summary>
+                  <ul>
+                    {(guidelineSelection.notApplied ?? []).map((guideline) => (
+                      <li key={guideline.cpgId}>
+                        {guideline.title ?? guideline.cpgId} — {guideline.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </StackItem>
+          )}
+          {safetyReview && (safetyReview.allergies ?? []).length > 0 && (
+            <StackItem>
+              <strong>Safety review</strong>
+              <ul>
+                {(safetyReview.allergies ?? []).map((allergy) => (
+                  <li key={allergy.id}>
+                    {allergy.display || allergy.id} — {allergy.assessment ?? "not assessed"}
+                    {allergy.rationale ? `: ${allergy.rationale}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </StackItem>
+          )}
+          {decisions.length > 0 && (
+            <StackItem>
+              <DecisionInputs decisions={decisions} />
+            </StackItem>
+          )}
+          <StackItem>
+            <ReviewFindings
+              findings={findings}
+              acknowledged={acknowledged}
+              onToggle={(id, checked) =>
+                setAcknowledged((current) =>
+                  checked ? [...new Set([...current, id])] : current.filter((item) => item !== id),
+                )
+              }
+            />
+          </StackItem>
           <StackItem>
             <strong>Goals ({goals.length})</strong>
             <Stack hasGutter>
-              {goals.map((g) => <StackItem key={g.id}><GoalCard goal={g} /></StackItem>)}
+              {goals.map((g) => (
+                <StackItem key={g.id}>
+                  <GoalCard goal={g} highlightProvenance={hasCitationFinding("goal", g.id)} />
+                </StackItem>
+              ))}
             </Stack>
           </StackItem>
           <StackItem>
@@ -155,7 +244,10 @@ export function ReviewPanel({
             <Stack hasGutter>
               {activities.map((a) => (
                 <StackItem key={a.id}>
-                  <ActivityCard activity={a} />
+                  <ActivityCard
+                    activity={a}
+                    highlightProvenance={hasCitationFinding("activity", a.id)}
+                  />
                 </StackItem>
               ))}
             </Stack>
@@ -215,12 +307,13 @@ export function ReviewPanel({
                     <Button
                       variant="primary"
                       isLoading={submitting}
-                      isDisabled={submitting || !artifactRevision || reviewIteration === undefined}
+                      isDisabled={submitting || blocking || !allAcknowledged || !artifactRevision || reviewIteration === undefined}
                       onClick={() =>
                         submit({
                           decision: "approve",
                           artifactRevision: artifactRevision!,
                           reviewRound: reviewIteration!,
+                          acknowledgedFindings: acknowledged,
                         })
                       }
                     >

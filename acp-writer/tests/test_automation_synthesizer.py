@@ -391,7 +391,7 @@ def test_replay_dmn_registration_normalizes_nested_variables_before_instance_val
         return summary
 
     monkeypatch.setattr(api, "_parse_dmn_metadata", replay_shaped_summary)
-    monkeypatch.setattr(api, "_validate_dmn_with_engine", lambda _xml: None)
+    monkeypatch.setattr(api, "_validate_dmn_with_engine", lambda _xml: {"valid": True, "messages": []})
     engine_result = Mock(return_value={"valid": True, "messages": []})
     monkeypatch.setattr(api, "validate_bpmn", engine_result)
     client = TestClient(api.app)
@@ -435,7 +435,7 @@ def test_business_rule_instance_uses_validation_service_xml_with_registered_name
     from acp_writer.nodes import automation_synthesizer
 
     monkeypatch.setattr(api, "_dynamic_models", {})
-    monkeypatch.setattr(api, "_validate_dmn_with_engine", lambda _xml: None)
+    monkeypatch.setattr(api, "_validate_dmn_with_engine", lambda _xml: {"valid": True, "messages": []})
     monkeypatch.setattr(api, "validate_bpmn", lambda _xml: {"valid": True, "messages": []})
     successful_ladder = LadderResult(
         ok=True,

@@ -81,7 +81,13 @@ class TestGuidelines:
 
     def test_invalid_metadata(self):
         r = client.post("/api/v1/guidelines", json={"not": "valid"})
+        assert r.status_code == 422
+        assert r.json()["error"] == "contract-version-required"
+        r = client.post(
+            "/api/v1/guidelines", json={"contract_version": "1.1", "not": "valid"},
+        )
         assert r.status_code == 400
+        assert r.json() == {"error": "invalid-payload"}
 
 
 class TestRecommendationIngestion:

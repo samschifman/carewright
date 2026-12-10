@@ -154,6 +154,7 @@ services:
       SERVICE_TOKEN_ACP_FHIR_SERVER: ${SERVICE_TOKEN_ACP_FHIR_SERVER:-carewright-local-service-token-acp-fhir-server-dev-only}
       APPROVAL_SIGNING_KEY: ${APPROVAL_SIGNING_KEY:-carewright-local-approval-signing-key-dev-only}
       FHIR_SERVER_URL: http://medplum-server:8103/fhir/R4
+      ACP_WRITE_TARGET_ISSUERS: http://localhost:8103/fhir/R4/
       AUTOMATION_SERVICE_URL: http://automation:8080
       AUTOMATION_SERVICE_TOKEN: ${AUTOMATION_SERVICE_TOKEN:-carewright-local-automation-dev-only}
       ARTIFACT_STORE_URL: http://artifact-store:9000
@@ -182,6 +183,7 @@ services:
       SMART_ISS_ALLOWLIST: http://localhost:8103/fhir/R4/
       SMART_FHIR_INTERNAL_BASE: http://medplum-server:8103/fhir/R4/
       ACP_ALLOW_DIRECT_IPS: ${ACP_ALLOW_DIRECT_IPS:-false}
+      ACP_WRITE_TARGET_ISSUERS: http://localhost:8103/fhir/R4/
       SONATAFLOW_URL: http://sonataflow-devmode:8080
       LLM_REASONING_URL: http://acp-llm-reasoning:8080
       DECISION_ENGINE_URL: http://acp-decision-engine:8080

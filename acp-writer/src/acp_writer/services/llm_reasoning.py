@@ -8,6 +8,7 @@ Security profile: LLM inference + vector store, no FHIR server access.
 """
 
 import asyncio
+import hashlib
 import logging
 import os
 from uuid import uuid4
@@ -27,24 +28,30 @@ from acp_writer.nodes.conflict_analyst import conflict_analyst
 from acp_writer.nodes.fhir_semantic_reviewer import fhir_semantic_reviewer
 from acp_writer.nodes.guideline_resolver import guideline_resolver
 from acp_writer.nodes.plan_composer import plan_composer
+from acp_writer.brief_finalizer import finalize_brief
 from acp_writer.nodes.recommendation_retriever import recommendation_retriever
 from acp_writer.pipeline import MAX_BRIEF_REVIEWS
 from acp_writer.services.template_client import TemplateClient
 from cpg_contracts import (
     CPGMetadata,
+    ContractVersionError,
     Recommendation,
     RecommendationBundle,
     RecommendationSearchRequest,
+    SUPPORTED_CONTRACT_VERSIONS,
     get_artifact_store,
     get_phi_store,
     post_callback,
+    require_supported_contract_version,
     resolve_ref,
     store_artifact,
 )
 from cpg_contracts.cloud_events import require_callback_url
+from cpg_contracts.approvals import canonical_json
 from cpg_contracts.service_auth import require_service_token
 from cpg_contracts.tracing import install_phi_span_processor
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +63,8 @@ _phi_store = get_phi_store()
 
 LITELLM_URL = os.environ.get("LITELLM_URL", "http://localhost:4000")
 LLM_MODEL = os.environ.get("LLM_MODEL", "default")
+
+_guideline_digests: dict[str, str] = {}
 
 
 @app.get("/health")
@@ -124,7 +133,16 @@ def list_decision_models():
 
 @app.get("/api/v1/guidelines")
 def list_guidelines():
-    return [g.model_dump(mode="json") for g in api._guidelines_store.list_all()]
+    return [
+        {**g.model_dump(mode="json"), "content_digest": _guideline_digests.get(g.cpg_id)}
+        for g in api._guidelines_store.list_all()
+    ]
+
+
+@app.get("/api/v1/knowledge/recommendations/digests", dependencies=[Depends(require_service_token('SERVICE_TOKEN_ACP_LLM_REASONING'))])
+def recommendation_digests():
+    """Ids, counts and digests of the recommendation bundles held, nothing else."""
+    return api._vector_store.bundle_digests()
 
 
 # --- CPG artifact management (used by cpg-ingester Delivery) ---
@@ -133,16 +151,40 @@ def list_guidelines():
 @app.post("/api/v1/guidelines", status_code=201, dependencies=[Depends(require_service_token('SERVICE_TOKEN_ACP_LLM_REASONING'))])
 async def register_guideline(request: Request):
     data = await request.json()
-    metadata = CPGMetadata.model_validate(data)
+    try:
+        require_supported_contract_version(data)
+    except ContractVersionError as exc:
+        return JSONResponse(status_code=422, content={
+            "error": exc.code, "supported": sorted(SUPPORTED_CONTRACT_VERSIONS),
+        })
+    try:
+        metadata = CPGMetadata.model_validate(data)
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "invalid-payload"})
     result = api._guidelines_store.register(metadata)
+    _guideline_digests[result.cpg_id] = hashlib.sha256(canonical_json(data)).hexdigest()
     return result.model_dump(mode="json")
 
 
 @app.post("/api/v1/knowledge/recommendations/batch", status_code=201, dependencies=[Depends(require_service_token('SERVICE_TOKEN_ACP_LLM_REASONING'))])
 async def ingest_recommendation_batch(request: Request):
+    """Replace the complete published recommendation bundle for one guideline."""
     data = await request.json()
-    bundle = RecommendationBundle.model_validate(data)
-    api._vector_store.add_batch(bundle.recommendations)
+    try:
+        require_supported_contract_version(data)
+    except ContractVersionError as exc:
+        return JSONResponse(status_code=422, content={
+            "error": exc.code, "supported": sorted(SUPPORTED_CONTRACT_VERSIONS),
+        })
+    try:
+        bundle = RecommendationBundle.model_validate(data)
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "invalid-payload"})
+    digest = hashlib.sha256(canonical_json(data)).hexdigest()
+    try:
+        api._vector_store.replace_by_cpg(bundle.source_cpg, bundle.recommendations, digest)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"error": "invalid-payload"})
     return {
         "source_cpg": bundle.source_cpg,
         "count": len(bundle.recommendations),
@@ -241,6 +283,7 @@ async def resolve(request: Request):
         "applicable_cpgs": result.get("applicable_cpgs", []),
         "applicable_dmn_models": result.get("applicable_dmn_models", []),
         "dmn_dependency_graph": result.get("dmn_dependency_graph", []),
+        "guideline_selection": result.get("guideline_selection", {}),
     }
 
 
@@ -266,6 +309,7 @@ def _run_resolve_background(data: dict, callback_url: str, process_instance_id: 
             "applicable_cpgs": result.get("applicable_cpgs", []),
             "applicable_dmn_models": result.get("applicable_dmn_models", []),
             "dmn_dependency_graph": result.get("dmn_dependency_graph", []),
+            "guideline_selection": result.get("guideline_selection", {}),
         }
     except Exception as e:
         logger.error('Resolve background task failed exception_type=%s (details redacted)', type(e).__name__)
@@ -402,6 +446,7 @@ def _compose_pipeline(data: dict, strict_store: bool = False) -> dict:
         "dmn_results": data.get("dmn_results", []),
         "recommendations": recommendations if isinstance(recommendations, list) else [],
         "applicable_cpgs": data.get("applicable_cpgs", []),
+        "guideline_selection": data.get("guideline_selection", {}),
         "litellm_url": LITELLM_URL,
         "llm_model": LLM_MODEL,
         "brief_review_count": 0,
@@ -452,6 +497,7 @@ def _compose_pipeline(data: dict, strict_store: bool = False) -> dict:
         brief_conflicts = (state.get("planning_brief") or {}).get("conflicts") or []
         state["directive_enforcement_note"] = _render_enforcement_note(unapplied, brief_conflicts)
         state["brief_review_feedback"] = ""
+        state["brief_recomposed_after_review"] = True
         logger.warning("Enforcing %d unapplied clinician directive(s) — composer retry", len(unapplied))
         state.update(plan_composer(state))
         state.update(conflict_analyst(state))
@@ -474,6 +520,7 @@ def _compose_pipeline(data: dict, strict_store: bool = False) -> dict:
             state["planning_brief"] = brief
             logger.error('Unapplied clinician directives after enforcement retry (details redacted)')
 
+    state.update(finalize_brief(state))
     brief = state.get("planning_brief", {})
     result = _prompt_artifact(state)
     if state.get("automation_synthesis_warnings"):
@@ -515,6 +562,16 @@ def _run_compose_background(data: dict, callback_url: str, process_instance_id: 
     post_callback(callback_url, process_instance_id, "compose-done", result)
 
 
+def _review_fhir_payload(result: dict) -> dict:
+    return {
+        "fhir_review_feedback": result.get("fhir_review_feedback", ""),
+        "fhir_review_count": result.get("fhir_review_count", 0),
+        "fhir_review_status": result.get("fhir_review_status", "unverified"),
+        "fhir_review_reason": result.get("fhir_review_reason"),
+        "fhir_review_issues": result.get("fhir_review_issues", []),
+    }
+
+
 @app.post("/api/v1/review-fhir", dependencies=[Depends(require_service_token('SERVICE_TOKEN_ACP_LLM_REASONING'))])
 async def review_fhir(request: Request):
     """Run FHIR Semantic Reviewer."""
@@ -529,10 +586,7 @@ async def review_fhir(request: Request):
         "llm_model": LLM_MODEL,
     }
     result = fhir_semantic_reviewer(state)
-    return {
-        "fhir_review_feedback": result.get("fhir_review_feedback", ""),
-        "fhir_review_count": result.get("fhir_review_count", 0),
-    }
+    return _review_fhir_payload(result)
 
 
 @app.post("/api/v1/review-fhir-async", dependencies=[Depends(require_service_token('SERVICE_TOKEN_ACP_LLM_REASONING', workflow_route=True))])
@@ -557,12 +611,16 @@ def _run_review_fhir_background(data: dict, callback_url: str, process_instance_
             "llm_model": LLM_MODEL,
         }
         result_state = fhir_semantic_reviewer(state)
-        result = {
-            "fhir_review_feedback": result_state.get("fhir_review_feedback", ""),
-            "fhir_review_count": result_state.get("fhir_review_count", 0),
-        }
+        result = _review_fhir_payload(result_state)
     except Exception as e:
         logger.error('Review-FHIR background task failed exception_type=%s (details redacted)', type(e).__name__)
-        result = {"error": f"operation-failed:{type(e).__name__}", "fhir_review_feedback": "", "fhir_review_count": 0}
+        result = {
+            "error": f"operation-failed:{type(e).__name__}",
+            "fhir_review_feedback": "",
+            "fhir_review_count": 0,
+            "fhir_review_status": "unverified",
+            "fhir_review_reason": "llm-error",
+            "fhir_review_issues": [],
+        }
 
     post_callback(callback_url, process_instance_id, "review-done", result)

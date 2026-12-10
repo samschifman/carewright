@@ -4,50 +4,119 @@ Validates required fields, reference resolution, coded field
 completeness, and AI Transparency IG compliance.
 """
 
+import re
 from typing import Any
+
+from acp_writer.validators.fhir_bundle_builder import BUILDER_RESOURCE_TYPES
+
+_URN_UUID = re.compile(
+    r"^urn:uuid:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+_IF_NONE_EXIST_TYPES = frozenset({"Patient", "CarePlan"})
 
 
 def validate_fhir_bundle(bundle: dict) -> list[str]:
-    """Run all structural checks on a FHIR Bundle. Returns list of error strings."""
+    """Run all structural checks on a FHIR Bundle. Returns list of error strings.
+
+    Never raises: the gates call this on data that may be shaped by a caller,
+    and an unexpected shape is a validation error, not a 500.
+    """
     errors: list[str] = []
-    errors.extend(_check_bundle_fields(bundle))
-    errors.extend(_check_resources(bundle))
-    errors.extend(_check_references(bundle))
-    errors.extend(_check_automation_references(bundle))
-    errors.extend(_check_ai_transparency(bundle))
+    try:
+        errors.extend(_check_bundle_fields(bundle))
+        if not isinstance(bundle, dict):
+            return errors
+        errors.extend(_check_transaction_entries(bundle))
+        errors.extend(_check_resources(bundle))
+        errors.extend(_check_references(bundle))
+        errors.extend(_check_automation_references(bundle))
+        errors.extend(_check_ai_transparency(bundle))
+    except Exception:
+        errors.append("validator-error")
     return errors
 
 
-def _check_bundle_fields(bundle: dict) -> list[str]:
+def safe_validate_fhir_bundle(bundle: Any) -> list[str]:
+    """Validate a bundle without ever raising; unexpected failures are errors."""
+    try:
+        return validate_fhir_bundle(bundle)
+    except Exception:
+        return ["validator-error"]
+
+
+def _check_bundle_fields(bundle: Any) -> list[str]:
     errors = []
+    if not isinstance(bundle, dict):
+        return ["Bundle must be an object"]
     if bundle.get("resourceType") != "Bundle":
         errors.append("Missing or wrong resourceType (expected 'Bundle')")
-    if not bundle.get("type"):
-        errors.append("Bundle missing 'type' field")
-    if not bundle.get("entry"):
+    if bundle.get("type") != "transaction":
+        errors.append("Bundle type must be 'transaction'")
+    entries = bundle.get("entry")
+    if not entries:
         errors.append("Bundle has no entries")
+    elif not isinstance(entries, list):
+        errors.append("Bundle 'entry' must be a list")
+    return errors
+
+
+def _check_transaction_entries(bundle: dict) -> list[str]:
+    """Transaction entries must look exactly like what the builder emits."""
+    errors: list[str] = []
+    entries = bundle.get("entry", [])
+    if not isinstance(entries, list):
+        return errors
+    careplans = 0
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            errors.append(f"Entry {i} must be an object")
+            continue
+        full_url = entry.get("fullUrl")
+        if not isinstance(full_url, str) or not _URN_UUID.fullmatch(full_url):
+            errors.append(f"Entry {i} fullUrl must be urn:uuid:<uuid>")
+        resource = entry.get("resource")
+        if not isinstance(resource, dict):
+            errors.append(f"Entry {i} has no object resource")
+            continue
+        rt = resource.get("resourceType")
+        if rt == "CarePlan":
+            careplans += 1
+        if isinstance(rt, str) and rt not in BUILDER_RESOURCE_TYPES:
+            errors.append(f"Entry {i} unsupported resourceType {rt}")
+        request = entry.get("request")
+        if not isinstance(request, dict):
+            errors.append(f"Entry {i} has no object request (transaction bundle)")
+            continue
+        if request.get("method") != "POST":
+            errors.append(f"Entry {i} request.method must be POST")
+        if isinstance(rt, str) and request.get("url") != rt:
+            errors.append(f"Entry {i} request.url must be {rt}")
+        if "ifNoneExist" in request and rt not in _IF_NONE_EXIST_TYPES:
+            errors.append(f"Entry {i} request.ifNoneExist not allowed for {rt}")
+    if careplans != 1:
+        errors.append(f"Bundle must contain exactly one CarePlan (found {careplans})")
     return errors
 
 
 def _check_resources(bundle: dict) -> list[str]:
     errors = []
-    for i, entry in enumerate(bundle.get("entry", [])):
+    entries = bundle.get("entry", [])
+    if not isinstance(entries, list):
+        return errors
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
         resource = entry.get("resource")
-        if not resource:
-            errors.append(f"Entry {i} has no resource")
+        if not isinstance(resource, dict):
             continue
 
         rt = resource.get("resourceType")
-        if not rt:
+        if not rt or not isinstance(rt, str):
             errors.append(f"Entry {i} missing resourceType")
             continue
 
         if not resource.get("id"):
             errors.append(f"{rt} at entry {i} missing id")
-
-        if bundle.get("type") == "transaction":
-            if not entry.get("request"):
-                errors.append(f"{rt} at entry {i} missing request (transaction bundle)")
 
         _check_required_fields(resource, rt, i, errors)
         _check_coded_fields(resource, rt, i, errors)
@@ -135,6 +204,12 @@ def _check_references(bundle: dict) -> list[str]:
     refs = _find_references(bundle)
     for path, ref_str in refs:
         if ref_str.startswith("Patient/"):
+            continue
+        if (
+            ref_str.startswith("Condition/")
+            and "addresses[" in path
+            and ".resource.addresses" in f".{path}"
+        ):
             continue
         if ref_str not in known_urls:
             errors.append(f"Unresolved reference at {path}: {ref_str}")

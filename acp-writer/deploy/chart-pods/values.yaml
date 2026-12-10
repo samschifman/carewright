@@ -107,7 +107,8 @@ pods:
       # AI Transparency (issue #169): default human verifier recorded on approve
       # (a review request payload may override these per-review).
       reviewerDisplay: Demo Clinician
-      reviewerReference: Practitioner/demo-clinician
+      # Unset: a reference must name a Practitioner that exists in the write target.
+      reviewerReference: ""
       # reviewerIdSystem: http://hl7.org/fhir/sid/us-npi
       # reviewerIdValue: "1234567890"
     secrets:

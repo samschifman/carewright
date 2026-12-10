@@ -78,8 +78,49 @@ class TestExtractInputValue:
         }
         value, ref, audit = _extract_input_value({}, "Treatment Action", "string", prior)
         assert value == "Start medication"
-        assert ref is None
-        assert audit.get("match_basis") == "prior_dmn"
+
+    def test_prior_output_from_another_guideline_is_not_used(self):
+        prior = {"b-source": {"Plan": {"Interval": "P1Y"}}}
+
+        value, ref, audit = _extract_input_value(
+            {}, "Interval", "string", prior,
+            source_cpg="CPG-A",
+            prior_sources={"b-source": "CPG-B"},
+        )
+
+        assert value is None
+        assert audit.get("match_basis") != "prior_dmn"
+
+    def test_prior_output_from_the_same_guideline_is_used(self):
+        prior = {"a-source": {"Plan": {"Interval": "P6M"}}}
+
+        value, ref, audit = _extract_input_value(
+            {}, "Interval", "string", prior,
+            source_cpg="CPG-A",
+            prior_sources={"a-source": "CPG-A"},
+        )
+
+        assert value == "P6M"
+        assert audit == {"match_basis": "prior_dmn"}
+
+    def test_ambiguous_prior_output_is_withheld(self):
+        prior = {
+            "a-one": {"Plan": {"Interval": "P6M"}},
+            "a-two": {"Plan": {"Interval": "P1Y"}},
+        }
+
+        value, ref, audit = _extract_input_value(
+            {}, "Interval", "string", prior,
+            source_cpg="CPG-A",
+            prior_sources={"a-one": "CPG-A", "a-two": "CPG-A"},
+        )
+
+        assert value is None
+        assert audit == {
+            "match_basis": None,
+            "degraded": True,
+            "reason": "ambiguous-prior-output",
+        }
 
     def test_unknown_variable(self):
         bundle = {"entry": []}
@@ -290,3 +331,64 @@ class TestDMNExecutor:
         assert len(result["dmn_results"]) == 1
         assert "error" in result["dmn_results"][0]
         assert "Connection refused" in result["dmn_results"][0]["error"]
+
+    @patch("acp_writer.nodes.dmn_executor.get_evaluation_client")
+    def test_same_named_outputs_from_two_guidelines_do_not_cross(self, factory):
+        client = factory.return_value
+        client.evaluate.side_effect = [
+            {"Plan": {"Interval": "P6M"}},
+            {"Plan": {"Interval": "P1Y"}},
+            {"Echo": "ok"},
+        ]
+        models = [
+            {"id": "a-source", "name": "A Source", "source_cpg": "CPG-A", "inputs": []},
+            {"id": "b-source", "name": "B Source", "source_cpg": "CPG-B", "inputs": []},
+            {
+                "id": "a-consumer",
+                "name": "A Consumer",
+                "source_cpg": "CPG-A",
+                "inputs": [{"name": "Interval", "type": "string"}],
+            },
+        ]
+        state = {
+            "ips_bundle": {},
+            "applicable_dmn_models": models,
+            "dmn_dependency_graph": [["a-source"], ["b-source"], ["a-consumer"]],
+        }
+
+        result = dmn_executor(state)
+
+        consumer_inputs = client.evaluate.call_args_list[2][0][1]
+        assert consumer_inputs == {"Interval": "P6M"}
+        assert result["dmn_results"][2]["source_cpg"] == "CPG-A"
+
+    @patch("acp_writer.nodes.dmn_executor.get_evaluation_client")
+    def test_ambiguous_prior_output_is_withheld_and_audited(self, factory):
+        client = factory.return_value
+        client.evaluate.side_effect = [
+            {"Plan": {"Interval": "P6M"}},
+            {"Plan": {"Interval": "P1Y"}},
+            {"Echo": "ok"},
+        ]
+        models = [
+            {"id": "a-one", "name": "A One", "source_cpg": "CPG-A", "inputs": []},
+            {"id": "a-two", "name": "A Two", "source_cpg": "CPG-A", "inputs": []},
+            {
+                "id": "a-consumer",
+                "name": "A Consumer",
+                "source_cpg": "CPG-A",
+                "inputs": [{"name": "Interval", "type": "string"}],
+            },
+        ]
+        state = {
+            "ips_bundle": {},
+            "applicable_dmn_models": models,
+            "dmn_dependency_graph": [["a-one"], ["a-two"], ["a-consumer"]],
+        }
+
+        result = dmn_executor(state)
+
+        consumer_inputs = client.evaluate.call_args_list[2][0][1]
+        assert consumer_inputs == {}
+        audit = result["dmn_results"][2]["input_resolution"]["Interval"]
+        assert audit["reason"] == "ambiguous-prior-output"

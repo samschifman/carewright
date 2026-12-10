@@ -114,14 +114,14 @@ class TestRecommendationRetriever:
         })
         assert len(result["recommendations"]) > 0
 
-    def test_no_cpg_filter_returns_all(self):
+    def test_no_applicable_guideline_returns_no_recommendations(self):
         _ingest_recommendations()
         result = _retrieve({
             "condition_codes": [{"display": "hypertension treatment"}],
             "dmn_results": [],
             "applicable_cpgs": [],
         })
-        assert len(result["recommendations"]) > 0
+        assert result["recommendations"] == []
 
     def test_full_recommendation_objects(self):
         _ingest_recommendations()

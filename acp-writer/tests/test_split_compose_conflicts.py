@@ -181,6 +181,12 @@ def test_prompts_ferry_compose_to_generate_bundle():
         gen_resp = gen_client.post("/api/v1/generate-bundle", json={
             "planning_brief": compose_out["planning_brief"],
             "prompts": compose_out["prompts"],
+            "patient_demographics": {
+                "id": "p1",
+                "identifiers": [
+                    {"system": "http://hospital.example/mrn", "value": "MRN-1"},
+                ],
+            },
         })
 
     assert gen_resp.status_code == 200

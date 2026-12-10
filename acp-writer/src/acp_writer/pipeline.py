@@ -17,6 +17,8 @@ import logging
 
 from langgraph.graph import END, START, StateGraph
 
+from acp_writer.brief_finalizer import finalize_brief
+from acp_writer.limits import MAX_BRIEF_REVIEWS, MAX_FHIR_REVIEWS
 from acp_writer.nodes.brief_reviewer import brief_reviewer
 from acp_writer.nodes.automation_synthesizer import synthesize_automations_for_brief
 from acp_writer.nodes.condition_scanner import condition_scanner
@@ -34,8 +36,6 @@ from acp_writer.state import CarePlanComposerState
 
 logger = logging.getLogger(__name__)
 
-MAX_BRIEF_REVIEWS = 4
-MAX_FHIR_REVIEWS = 4
 
 
 # --- Stub nodes ---
@@ -116,6 +116,7 @@ def build_pipeline(
         ),
     )
     graph.add_node("conflict_analyst", conflict_analyst)
+    graph.add_node("brief_finalizer", finalize_brief)
 
     # Phase 2: FHIR Generation
     graph.add_node("fhir_bundle_generator", fhir_bundle_generator)
@@ -149,7 +150,8 @@ def build_pipeline(
         },
     )
     graph.add_edge("automation_synthesizer", "conflict_analyst")
-    graph.add_edge("conflict_analyst", "fhir_bundle_generator")
+    graph.add_edge("conflict_analyst", "brief_finalizer")
+    graph.add_edge("brief_finalizer", "fhir_bundle_generator")
 
     # Phase 2 edges (validators in parallel, then FHIR review loop)
     graph.add_edge("fhir_bundle_generator", "terminology_validator")

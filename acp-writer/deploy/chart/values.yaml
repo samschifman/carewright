@@ -35,6 +35,7 @@ aiTransparency:
   modelCardUrl: ""
   # Default human verifier recorded on approve (request payload may override).
   reviewerDisplay: "Demo Clinician"
-  reviewerReference: "Practitioner/demo-clinician"
+  # Unset: a reference must name a Practitioner that exists in the write target.
+  reviewerReference: ""
   reviewerIdSystem: ""
   reviewerIdValue: ""

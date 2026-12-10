@@ -18,6 +18,16 @@ ACTIVITY_ID = "act-1"
 BRIEF = {
     "goals": [],
     "conflicts": [],
+    "sources": {
+        "guidelines": [
+            {"cpg_id": "DEMO", "title": "Demo guideline", "version": "2026.1"}
+        ],
+        "recommendations": [
+            {"id": "rec-1", "source_cpg": "DEMO", "title": "Annual screening",
+             "section": "Screening", "page_start": 4, "page_end": 6,
+             "content": "Query the record for a screening result every 12 months."}
+        ],
+    },
     "activities": [
         {
             "id": ACTIVITY_ID,
@@ -25,6 +35,7 @@ BRIEF = {
             "description": "Every 12 months, query the record for a screening result.",
             "source_cpg": "DEMO",
             "source_recommendation_id": "rec-1",
+            "source_recommendation_ids": ["rec-1"],
             "clinical_rationale": "The guideline requires annual screening.",
             "automations": [
                 {
@@ -123,6 +134,15 @@ def test_persisted_careplan_carries_brief_automations(client):
     # Provenance comes across from the brief as well; the card shows it.
     assert activity["sourceCpg"] == "DEMO"
     assert activity["sourceRecommendationId"] == "rec-1"
+    assert activity["sourceRecommendationIds"] == ["rec-1"]
+    assert activity["sourceGuideline"] == {
+        "cpgId": "DEMO", "title": "Demo guideline", "version": "2026.1",
+    }
+    assert activity["sourceRecommendations"] == [{
+        "id": "rec-1", "title": "Annual screening", "section": "Screening",
+        "pages": "pp. 4-6",
+        "text": "Query the record for a screening result every 12 months.",
+    }]
     assert activity["clinicalRationale"] == "The guideline requires annual screening."
 
 

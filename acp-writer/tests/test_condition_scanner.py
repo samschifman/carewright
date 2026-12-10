@@ -3,7 +3,10 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from acp_writer.nodes.condition_scanner import condition_scanner
+from acp_writer.review_findings import collect_findings
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 DATA_DIR = PROJECT_ROOT / "mock-EHR" / "data"
@@ -145,30 +148,135 @@ class TestConditionScanner:
         result = condition_scanner({"ips_bundle": bundle})
         assert result["medication_codes"] == []
 
-    def test_allergy_extracted(self):
-        bundle = {
-            "resourceType": "Bundle",
-            "type": "collection",
-            "entry": [
-                {"resource": {"resourceType": "Patient", "id": "test-1"}},
-                {
-                    "resource": {
-                        "resourceType": "AllergyIntolerance",
-                        "clinicalStatus": {
-                            "coding": [{"system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
-                                        "code": "active"}],
-                        },
-                        "code": {
-                            "coding": [{"system": "http://snomed.info/sct", "code": "91936005",
-                                        "display": "Penicillin allergy"}],
-                        },
-                    },
-                },
-            ],
-        }
+    def _bundle(self, *allergies, composition=None):
+        entry = [{"resource": {"resourceType": "Patient", "id": "test-1"}}]
+        entry.extend({"resource": allergy} for allergy in allergies)
+        if composition is not None:
+            entry.append({"resource": composition})
+        return {"resourceType": "Bundle", "type": "collection", "entry": entry}
+
+    def test_allergy_extracted_one_entry_per_resource_for_multi_coded(self):
+        bundle = self._bundle({
+            "resourceType": "AllergyIntolerance",
+            "id": "a1",
+            "clinicalStatus": {
+                "coding": [{"system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+                            "code": "active"}],
+            },
+            "criticality": "high",
+            "code": {
+                "coding": [
+                    {"system": "http://snomed.info/sct", "code": "91936005",
+                     "display": "Penicillin allergy"},
+                    {"system": "urn:other", "code": "X1", "display": "Other code"},
+                ],
+            },
+            "reaction": [{"manifestation": [{"coding": [
+                {"system": "http://snomed.info/sct", "code": "39579001",
+                 "display": "Anaphylaxis"},
+            ]}]}],
+        })
         result = condition_scanner({"ips_bundle": bundle})
-        allergy_codes = {c["code"] for c in result["allergy_codes"]}
-        assert "91936005" in allergy_codes
+        assert len(result["allergy_codes"]) == 1
+        allergy = result["allergy_codes"][0]
+        assert allergy["id"] == "allergy-1"
+        assert (allergy["system"], allergy["code"]) == (
+            "http://snomed.info/sct", "91936005"
+        )
+        assert len(allergy["codings"]) == 2
+        assert allergy["criticality"] == "high"
+        assert allergy["reactions"] == ["Anaphylaxis"]
+        assert allergy["reference"] == "AllergyIntolerance/a1"
+        assert result["patient_demographics"]["allergy_status"] == "recorded"
+
+    def test_text_only_allergy_is_kept(self):
+        bundle = self._bundle({
+            "resourceType": "AllergyIntolerance",
+            "clinicalStatus": {"coding": [{"code": "active"}]},
+            "code": {"text": "Synthetic substance"},
+        })
+        result = condition_scanner({"ips_bundle": bundle})
+        assert result["allergy_codes"][0]["display"] == "Synthetic substance"
+        assert result["allergy_codes"][0]["system"] == ""
+
+    def test_refuted_and_entered_in_error_are_dropped(self):
+        for status in ("refuted", "entered-in-error"):
+            bundle = self._bundle({
+                "resourceType": "AllergyIntolerance",
+                "clinicalStatus": {"coding": [{"code": "active"}]},
+                "verificationStatus": {"coding": [{"code": status}]},
+                "code": {"text": "Synthetic substance"},
+            })
+            result = condition_scanner({"ips_bundle": bundle})
+            assert result["allergy_codes"] == []
+            assert result["patient_demographics"]["allergy_status"] == "none-recorded"
+
+    def test_inactive_allergy_does_not_count_as_recorded(self):
+        bundle = self._bundle({
+            "resourceType": "AllergyIntolerance",
+            "clinicalStatus": {"coding": [{"code": "inactive"}]},
+            "code": {"text": "Synthetic substance"},
+        })
+        result = condition_scanner({"ips_bundle": bundle})
+        assert result["allergy_codes"] == []
+        assert result["patient_demographics"]["allergy_status"] == "none-recorded"
+
+    def test_allergy_section_without_entries_is_none_recorded(self):
+        bundle = self._bundle(
+            composition={
+                "resourceType": "Composition",
+                "section": [{"code": {"coding": [
+                    {"system": "http://loinc.org", "code": "48765-2"},
+                ]}}],
+            },
+        )
+        result = condition_scanner({"ips_bundle": bundle})
+        assert result["patient_demographics"]["allergy_status"] == "none-recorded"
+
+    @pytest.mark.parametrize(("reason", "expected"), [
+        ("unavailable", "unavailable"),
+        ("withheld", "unavailable"),
+        ("nilknown", "none-recorded"),
+    ])
+    def test_allergy_section_empty_reason_controls_the_review_warning(self, reason, expected):
+        section = {
+            "code": {"coding": [{"system": "http://loinc.org", "code": "48765-2"}]},
+            "emptyReason": {"coding": [{
+                "system": "http://terminology.hl7.org/CodeSystem/list-empty-reason",
+                "code": reason,
+            }]},
+        }
+        bundle = self._bundle(composition={
+            "resourceType": "Composition",
+            "section": [{"section": [section]}],
+        })
+        result = condition_scanner({"ips_bundle": bundle})
+        demographics = result["patient_demographics"]
+        assert demographics["allergy_status"] == expected
+        findings = collect_findings(
+            bundle=None, brief=None,
+            workflow_data={"patientData": {"patient_demographics": demographics}},
+        )
+        assert [f["severity"] for f in findings if f["code"] == "allergy-data-unavailable"] == (
+            ["advisory"] if expected == "unavailable" else []
+        )
+
+    def test_no_allergy_information_is_unavailable(self):
+        result = condition_scanner(
+            {"ips_bundle": _load_bundle("patient-bundle-medication.json")}
+        )
+        assert result["patient_demographics"]["allergy_status"] == "unavailable"
+
+    def test_comprehensive_fixture_reports_both_allergies(self):
+        result = condition_scanner(
+            {"ips_bundle": _load_bundle("patient-bundle-comprehensive.json")}
+        )
+        assert [a["display"] for a in result["allergy_codes"]] == [
+            "Penicillin", "Codeine",
+        ]
+        assert result["allergy_codes"][0]["criticality"] == "high"
+        assert result["allergy_codes"][0]["reactions"] == ["Anaphylaxis"]
+        assert result["patient_demographics"]["allergy_status"] == "recorded"
 
     def test_display_included(self):
         bundle = _load_bundle("patient-bundle-medication.json")

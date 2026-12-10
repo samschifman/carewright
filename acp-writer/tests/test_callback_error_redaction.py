@@ -24,5 +24,9 @@ def test_background_errors_are_safe(monkeypatch,caplog,service,background,failin
     getattr(module,background)({},'http://workflow.test/wait','synthetic-instance')
     result=callback.call_args.args[-1]
     assert result['error']=='operation-failed:RuntimeError'
+    if background=='_run_review_fhir_background':
+        assert result['fhir_review_status']=='unverified'
+        assert result['fhir_review_reason']=='llm-error'
+        assert result['fhir_review_feedback']==''
     assert sentinel not in json.dumps(result)
     assert sentinel not in caplog.text

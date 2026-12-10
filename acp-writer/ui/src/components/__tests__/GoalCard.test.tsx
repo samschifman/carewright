@@ -24,6 +24,53 @@ describe("GoalCard", () => {
     expect(screen.getByText("rec-1")).toBeInTheDocument();
   });
 
+  it("shows the guideline title and version and the recommendation source", () => {
+    render(
+      <GoalCard
+        goal={{
+          id: "g3",
+          description: "Lower LDL",
+          sourceCpgId: "CPG-A",
+          sourceRecommendationIds: ["rec-a"],
+          sourceGuideline: {
+            cpgId: "CPG-A",
+            title: "Lipid guideline",
+            version: "2026.1",
+          },
+          sourceRecommendations: [{
+            id: "rec-a",
+            title: "LDL target",
+            section: "Treatment targets",
+            pages: "p. 3",
+            text: "Aim for LDL below 70 mg/dL.",
+          }],
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /provenance/i }));
+    expect(screen.getByText("Lipid guideline (2026.1)")).toBeInTheDocument();
+    expect(screen.getByText("LDL target")).toBeInTheDocument();
+    expect(screen.getByText("Treatment targets · p. 3")).toBeInTheDocument();
+    expect(screen.getByText("Aim for LDL below 70 mg/dL.")).toBeInTheDocument();
+  });
+
+  it("opens provenance by default when the item has a citation finding", () => {
+    render(
+      <GoalCard
+        highlightProvenance
+        goal={{
+          id: "g4",
+          description: "Lower LDL",
+          sourceCpgId: "CPG-A",
+          sourceGuideline: { cpgId: "CPG-A", title: "Lipid guideline" },
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: /provenance/i }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("renders only the description when no provenance is present", () => {
     render(<GoalCard goal={{ id: "g2", description: "Bare goal" }} />);
     expect(screen.getByText("Bare goal")).toBeInTheDocument();

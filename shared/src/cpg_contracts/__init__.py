@@ -1,7 +1,12 @@
 from cpg_contracts.guidelines import (
     CONTRACT_VERSION,
+    SUPPORTED_CONTRACT_VERSIONS,
     CPGMetadata,
     GradingSystem,
+)
+from cpg_contracts.versioning import (
+    ContractVersionError,
+    require_supported_contract_version,
 )
 from cpg_contracts.decisions import (
     COMPARATORS,
@@ -68,6 +73,9 @@ def __getattr__(name):
 
 __all__ = [
     "CONTRACT_VERSION",
+    "SUPPORTED_CONTRACT_VERSIONS",
+    "ContractVersionError",
+    "require_supported_contract_version",
     # Guidelines
     "CPGMetadata",
     "GradingSystem",

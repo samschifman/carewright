@@ -1,0 +1,16 @@
+[
+  {
+    "model_id": "total-cholesterol-classification",
+    "model_name": "Total Cholesterol Classification",
+    "inputs": {
+      "Total Cholesterol": 200
+    },
+    "outputs": {
+      "Category": "Borderline high"
+    },
+    "fhir_references": [
+      "Observation/nonfasting-total-cholesterol"
+    ],
+    "timestamp": "2026-12-02T00:00:00Z"
+  }
+]

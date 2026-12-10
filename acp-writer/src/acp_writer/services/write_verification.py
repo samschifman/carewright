@@ -16,6 +16,7 @@ from cpg_contracts.tracing import trace_safe
 from fastapi import HTTPException
 
 from acp_writer.services.ai_transparency import ACTIVITY_AUTOMATION_EXT
+from acp_writer.validators.fhir_bundle_builder import patient_identifier_criterion
 
 _PATIENT_ID = re.compile(r"[A-Za-z0-9.-]{1,64}")
 _REST_REFERENCE = re.compile(
@@ -112,6 +113,28 @@ def _mismatch() -> HTTPException:
     return HTTPException(409, detail={"error": "destination-mismatch"})
 
 
+@trace_safe(name="write_verification.check_patient_create")
+def _check_patient_create(entry: dict, expected_hashes: set[str]) -> None:
+    request = entry.get("request") or {}
+    if request.get("method") != "POST" or request.get("url") != "Patient":
+        raise _mismatch()
+
+    criteria: set[str] = set()
+    for identifier in entry["resource"].get("identifier") or []:
+        system = identifier.get("system") if isinstance(identifier, dict) else None
+        value = identifier.get("value") if isinstance(identifier, dict) else None
+        if (
+            not isinstance(system, str) or not system or "|" in system
+            or not isinstance(value, str) or not value
+            or identifier_hash(system, value) not in expected_hashes
+        ):
+            raise HTTPException(409, detail={"error": "destination-patient-mismatch"})
+        criteria.add(patient_identifier_criterion(system, value))
+    criterion = request.get("ifNoneExist")
+    if not isinstance(criterion, str) or criterion not in criteria:
+        raise HTTPException(409, detail={"error": "destination-patient-mismatch"})
+
+
 @trace_safe(name="write_verification.check_destination")
 def check_destination(
     record: dict,
@@ -127,9 +150,8 @@ def check_destination(
     target. Any network failure raises :class:`DestinationUnreachable` so the
     caller can record a failed delivery instead of answering with an HTTP error.
 
-    Returns ``{"identity_check": "checked"|"skipped"}`` in literal mode so the
-    writer can record an auditable skip when the signed record carries no
-    identifier hashes; ``{}`` otherwise.
+    Returns ``{"identity_check": "checked"|"skipped"}``. Only literal mode can
+    skip the identifier check when the signed record carries no hashes.
     """
     destination = record.get("destination") if isinstance(record, dict) else None
     if not isinstance(destination, dict):
@@ -147,6 +169,7 @@ def check_destination(
     patient_entries = _patient_entries(bundle)
     literal = not patient_entries
     mode = destination.get("mode")
+    expected_hashes = set(destination.get("patientIdentifierHashes") or [])
 
     if literal:
         expected = f"Patient/{subject}"
@@ -173,9 +196,8 @@ def check_destination(
         for path, reference in _patient_references(bundle):
             if reference != patient_ref:
                 raise _mismatch()
-
-    if not literal:
-        return {}
+        _check_patient_create(patient_entry, expected_hashes)
+        return {"identity_check": "checked"}
 
     if get is None:
         get = requests.get
@@ -193,7 +215,6 @@ def check_destination(
         patient = response.json()
     except ValueError:
         raise DestinationUnreachable() from None
-    expected_hashes = set(destination.get("patientIdentifierHashes") or [])
     returned_hashes = set(patient_identifier_hashes(patient))
     if expected_hashes and (not returned_hashes or not (expected_hashes & returned_hashes)):
         raise HTTPException(409, detail={"error": "destination-patient-mismatch"})

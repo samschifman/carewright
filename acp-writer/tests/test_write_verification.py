@@ -176,16 +176,52 @@ def test_an_unreachable_target_is_not_an_http_error():
 
 def test_standalone_bundle_passes_without_reading_the_patient():
     get = FakeGet()
-    _check(_record(mode='standalone', issuer='', hashes=[]), _standalone_bundle(), get)
+    assert _check(_record(mode='standalone', issuer=''), _standalone_bundle(), get) == {
+        'identity_check': 'checked',
+    }
     assert get.calls == []
 
 
 def test_import_mode_needs_the_import_flag(monkeypatch):
-    record = _record(mode='import', issuer=OTHER_ISSUER, hashes=[])
+    record = _record(mode='import', issuer=OTHER_ISSUER)
     with pytest.raises(HTTPException):
         _check(record, _standalone_bundle(), FakeGet())
     monkeypatch.setenv('ACP_ALLOW_PATIENT_IMPORT', 'true')
     _check(record, _standalone_bundle(), FakeGet())
+
+
+@pytest.mark.parametrize('mode', ['standalone', 'import'])
+@pytest.mark.parametrize('mismatch', ['missing-hashes', 'different-identifier', 'different-criterion'])
+def test_conditional_patient_create_requires_signed_identity(monkeypatch, mode, mismatch):
+    monkeypatch.setenv('ACP_ALLOW_PATIENT_IMPORT', 'true')
+    bundle = _standalone_bundle()
+    patient = next(entry for entry in bundle['entry'] if entry['resource']['resourceType'] == 'Patient')
+    if mismatch == 'different-identifier':
+        patient['resource']['identifier'][0]['value'] = 'different'
+    if mismatch == 'different-criterion':
+        patient['request']['ifNoneExist'] = 'identifier=http://hospital.example/mrn|different'
+    record = _record(
+        mode=mode, issuer=OTHER_ISSUER if mode == 'import' else '',
+        hashes=[] if mismatch == 'missing-hashes' else None,
+    )
+    get = FakeGet()
+    with pytest.raises(HTTPException) as exc:
+        _check(record, bundle, get)
+    assert exc.value.status_code == 409
+    assert exc.value.detail == {'error': 'destination-patient-mismatch'}
+    assert get.calls == []
+
+
+def test_conditional_create_escapes_identifier_as_one_fhir_token():
+    system, value = 'http://hospital.example/mrn', 'a,b|c&d+e'
+    bundle = build_fhir_bundle(
+        _brief(), patient_demographics={'id': PATIENT, 'identifiers': [{'system': system, 'value': value}]},
+        careplan_id='workflow-7',
+    )
+    patient = next(entry for entry in bundle['entry'] if entry['resource']['resourceType'] == 'Patient')
+    assert patient['request']['ifNoneExist'] == 'identifier=http://hospital.example/mrn|a%5C%2Cb%5C%7Cc%26d%2Be'
+    assert _check(_record(mode='standalone', issuer='', hashes=[identifier_hash(system, value)]),
+                  bundle, FakeGet()) == {'identity_check': 'checked'}
 
 
 def test_a_standalone_bundle_must_have_one_conditional_patient_entry():
@@ -231,6 +267,25 @@ def test_writer_refuses_an_unlisted_issuer_without_any_ehr_request(monkeypatch):
     assert exc.value.detail == {'error': 'destination-mismatch'}
     assert posted == []
     assert read == []
+
+
+def test_writer_refuses_an_unbound_patient_before_starting_a_write(monkeypatch):
+    posted = []
+    jobs = []
+    monkeypatch.setattr(writer_module, '_get_auth_headers', lambda: {})
+    monkeypatch.setattr(writer_module, '_start_approval_job', lambda *args, **kwargs: jobs.append(args))
+    monkeypatch.setattr(writer_module.requests, 'post', lambda *args, **kwargs: posted.append(args))
+    with pytest.raises(HTTPException) as exc:
+        fhir_server_writer({
+            'fhir_bundle': _standalone_bundle(),
+            'careplan_id': 'workflow-unbound',
+            'approved': True,
+            'patient_reference': 'Patient/' + PATIENT,
+            'approval_record': _record(mode='standalone', issuer='', hashes=[]),
+        })
+    assert exc.value.detail == {'error': 'destination-patient-mismatch'}
+    assert jobs == posted == []
+    assert 'workflow-unbound' not in writer_module._care_plans
 
 
 def _rewrite_refs(value, mapping):

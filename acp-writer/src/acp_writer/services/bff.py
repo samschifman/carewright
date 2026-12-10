@@ -398,13 +398,13 @@ def _attempt(kind: str, cpg_id: str, key: str, fn, display_name: str | None = No
         code = _failure_code(exc)
         with _inventory_lock:
             _registration[(cpg_id, kind, key)] = {"status": "failed", "code": code, "name": name}
+            _invalidate_ready_cache()
         logger.warning(
             "Artifact registration failed kind=%s cpg_id=%s code=%s", kind, cpg_id, code)
-        _invalidate_ready_cache()
         return False, code
     with _inventory_lock:
         _registration[(cpg_id, kind, key)] = {"status": "registered", "code": "ok", "name": name}
-    _invalidate_ready_cache()
+        _invalidate_ready_cache()
     return True, value
 
 
@@ -554,7 +554,6 @@ def _process_notification_artifact(cpg_id: str, artifact: dict) -> dict | None:
             logger.debug("Skipping artifact type %s", art_type)
             return None
 
-    _invalidate_ready_cache()
     if ok:
         return {"kind": kind, "name": name, "registered": True}
     return {"kind": kind, "name": name, "code": value, "error": True}
@@ -616,6 +615,8 @@ def _register_recommendations(ref: str, cpg_id: str) -> dict:
     if not _artifacts_store:
         raise RuntimeError("No artifact store configured")
     bundle = _artifacts_store.get(_published_artifact_ref(ref))
+    if bundle.get("source_cpg") != cpg_id:
+        raise ValueError("recommendation-source-cpg-mismatch")
     resp = http_requests.post(
         f"{LLM_REASONING_URL}/api/v1/knowledge/recommendations/batch",
         headers=service_token_headers('SERVICE_TOKEN_ACP_LLM_REASONING'), json=bundle,
@@ -625,7 +626,7 @@ def _register_recommendations(ref: str, cpg_id: str) -> dict:
     count = len(bundle.get("recommendations", []))
     logger.info("Registered %d recommendations for CPG %s", count, cpg_id)
     return {
-        "source_cpg": bundle.get("source_cpg") or cpg_id,
+        "source_cpg": cpg_id,
         "count": count,
         "content_digest": hashlib.sha256(canonical_json(bundle)).hexdigest(),
     }
@@ -770,6 +771,8 @@ def _reload_cpg_artifacts() -> None:
     if not _artifacts_store:
         _inventory_listed = True
         return
+    with _inventory_lock:
+        generation = _ready_generation
     try:
         client = _artifacts_store._get_client()
         keys = _list_published_keys(client)
@@ -777,7 +780,9 @@ def _reload_cpg_artifacts() -> None:
         logger.warning(
             'Could not scan MinIO for published CPGs exception_type=%s (details redacted)',
             type(exc).__name__)
-        _inventory_listed = False
+        with _inventory_lock:
+            _inventory_listed = False
+            _invalidate_ready_cache()
         return
 
     listings: dict[str, dict] = {}
@@ -802,6 +807,11 @@ def _reload_cpg_artifacts() -> None:
             listing.setdefault("latest", []).append(key)
 
     with _inventory_lock:
+        if generation != _ready_generation:
+            # Keep the newer inventory and let the supervisor list again.
+            _inventory_listed = False
+            _invalidate_ready_cache()
+            return
         _inventory_listed = True
         # A full reload is authoritative: drop last-attempt records so a failure
         # recorded by a notification cannot latch readiness off forever.
@@ -810,7 +820,7 @@ def _reload_cpg_artifacts() -> None:
         for cpg_id, listing in sorted(listings.items()):
             logger.info("Reloading CPG artifacts for %s", cpg_id)
             _inventory[cpg_id] = _register_cpg_inventory(cpg_id, listing)
-    _invalidate_ready_cache()
+        _invalidate_ready_cache()
 
 
 @trace_safe(name="bff.reconcile_downstream")

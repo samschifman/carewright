@@ -101,6 +101,7 @@ def _try_extract_by_code(
             "unit": result.unit,
             "unit_code": result.unit_code,
             "unit_system": result.unit_system,
+            "observation_backed": True,
         }
 
     if not is_boolean:
@@ -155,6 +156,7 @@ def _extract_via_pipeline(
             audit["unit"] = obs_result.unit
             audit["unit_code"] = obs_result.unit_code
             audit["unit_system"] = obs_result.unit_system
+            audit["observation_backed"] = True
             return obs_result.value, obs_result.fhir_reference, audit
         return None, None, audit
 
@@ -188,7 +190,7 @@ _OWN_QUANTITY = ("observations_in_window", "rate_of_change")
 def _temporal_observations(
     function: str,
     observations: list,
-    params: dict,
+    duration: str,
     reference_date: date,
 ) -> list:
     from acp_writer.tools.temporal_queries import (
@@ -198,9 +200,7 @@ def _temporal_observations(
     )
 
     if function in ("observations_in_window", "observation_count", "rate_of_change"):
-        return _filter_window(
-            observations, _parse_duration(params.get("duration", "P12M")), reference_date,
-        )
+        return _filter_window(observations, _parse_duration(duration), reference_date)
     if function == "consecutive_above":
         ref = _reference_datetime(reference_date)
         return [
@@ -264,6 +264,10 @@ def _extract_temporal(
     declared_unit: str | None = None,
 ) -> tuple[Any, list[str], dict]:
     """Execute an explicitly annotated temporal extraction."""
+    raw_params = extraction.get("params")
+    if extraction.get("function") == "rate_of_change" and isinstance(raw_params, dict):
+        # Older runtime inputs can omit the rate window even though new models declare it.
+        extraction = {**extraction, "params": {"duration": "P1Y", **raw_params}}
     try:
         contract = Extraction.model_validate(extraction)
     except ValidationError as exc:
@@ -275,6 +279,7 @@ def _extract_temporal(
         }
     function = contract.function
     params = contract.params
+    duration = params.get("duration", "P12M")
     audit = {
         "match_basis": "decision_variable_extraction",
         "extraction": extraction,
@@ -305,7 +310,9 @@ def _extract_temporal(
 
     query_index = temporal_index
     if effective_unit:
-        observations = _temporal_observations(function, temporal_index.get_observations(code), params, resolved_date)
+        observations = _temporal_observations(
+            function, temporal_index.get_observations(code), duration, resolved_date,
+        )
         query_index, excluded, converted = _resolved_index(observations, code, effective_unit)
         if excluded:
             audit["unit_status"] = "unsupported"
@@ -319,11 +326,11 @@ def _extract_temporal(
     try:
         if function == "observations_in_window":
             result = observations_in_window(
-                query_index, code, params.get("duration", "P12M"), resolved_date,
+                query_index, code, duration, resolved_date,
             )
         elif function == "observation_count":
             result = observation_count(
-                query_index, code, params.get("duration", "P12M"), resolved_date,
+                query_index, code, duration, resolved_date,
                 threshold=params.get("threshold"), comparator=params.get("comparator"),
             )
         elif function == "consecutive_above":
@@ -332,7 +339,7 @@ def _extract_temporal(
             )
         elif function == "rate_of_change":
             result = rate_of_change(
-                query_index, code, params.get("duration", "P1Y"), resolved_date,
+                query_index, code, duration, resolved_date,
             )
         else:
             result = cross_resource_temporal(
@@ -354,7 +361,7 @@ def _extract_temporal(
             observation_backed = result.found
         if observation_backed:
             compared = _temporal_observations(
-                function, temporal_index.get_observations(code), params, resolved_date,
+                function, temporal_index.get_observations(code), duration, resolved_date,
             )
             audit["observation_backed"] = True
             audit.update(_source_summary(compared))
@@ -469,7 +476,9 @@ def _unit_checked(
     """Apply the declared-unit rule to a resolved value and record the audit."""
     audit = {k: v for k, v in (meta or {}).items() if k not in ("unit", "unit_code", "unit_system")}
     audit["match_basis"] = match_basis
-    source_unit = meta.get("unit") or meta.get("unit_code")
+    observation_backed = audit.pop("observation_backed", False) and (
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+    )
     if expected:
         resolution = resolve_unit(
             value,
@@ -490,7 +499,8 @@ def _unit_checked(
             return None, ref, audit
         return resolution["value"], ref, audit
 
-    if source_unit:
+    source_unit = meta.get("unit") or meta.get("unit_code")
+    if observation_backed or source_unit:
         resolution = resolve_unit(
             value,
             unit=meta.get("unit"),
@@ -504,9 +514,9 @@ def _unit_checked(
             "source_value": resolution["source_value"],
             "source_unit": resolution["source_unit"],
             "expected_unit": None,
-            "observed": [f"{value} {source_unit}"],
+            "observed": [f"{value} {source_unit or 'no-unit'}"],
         })
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if observation_backed:
             audit["observation_backed"] = True
     return value, ref, audit
 

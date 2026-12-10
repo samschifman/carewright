@@ -848,10 +848,11 @@ components:
           type: string
           enum: [checked, skipped]
           description: >
-            Destination-mode patient identity check. `checked` means the signed
-            patient identifier hashes matched the target Patient; `skipped`
-            means the signed record carried no identifier hashes, so only the
-            patient id was compared. Recorded for audit.
+            Patient identity check against the signed approval. `checked` means
+            the target Patient matched in destination mode, or the Patient entry
+            and conditional create matched in standalone or import mode.
+            `skipped` means a destination-mode record carried no identifier hashes
+            and the check used the patient id. Recorded for audit.
         delivery_error:
           type: string
           description: >

@@ -106,10 +106,7 @@ def published(monkeypatch, tmp_path):
             'destination': {
                 'issuer': issuer, 'patientId': PATIENT,
                 'mode': 'destination' if destination else 'standalone',
-                'patientIdentifierHashes': (
-                    [identifier_hash('http://hospital.example/mrn', 'MRN-1')]
-                    if destination else []
-                ),
+                'patientIdentifierHashes': [identifier_hash('http://hospital.example/mrn', 'MRN-1')],
             },
             **record_fields,
         }

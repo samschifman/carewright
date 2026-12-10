@@ -182,6 +182,34 @@ def test_reload_passes_owner_and_keeps_going_after_one_failure(wired, monkeypatc
     assert caught.value.detail == {"error": "artifacts-not-registered"}
 
 
+def test_stale_listing_preserves_a_publication_and_supervision_relists(wired, monkeypatch):
+    store, downstream = wired
+    bff._reload_cpg_artifacts()
+    original_list = bff._list_published_keys
+    key = "published/CPG-B/metadata.json"
+
+    def list_during_publication(client):
+        listed = original_list(client)
+        if key not in store.objects:
+            store.objects[key] = json.dumps({"cpg_id": "CPG-B", "title": "New guideline"})
+            result = bff._process_notification_artifact("CPG-B", {
+                "type": "metadata", "ref": f"cpg-artifacts:{key}",
+            })
+            assert result["registered"] is True
+        return listed
+
+    monkeypatch.setattr(bff, "_list_published_keys", list_during_publication)
+    bff._reload_cpg_artifacts()
+
+    assert "CPG-B" in bff._inventory
+    assert bff._library_ready()[0] is False
+    assert bff._registration_retry_round() == "reloaded"
+    del downstream.guidelines["CPG-B"]
+    ready, failures = bff._library_ready()
+    assert ready is False
+    assert any(f["cpgId"] == "CPG-B" and f["code"] == "missing-downstream" for f in failures)
+
+
 def test_a_model_stored_under_an_old_key_with_a_space_still_registers(wired):
     store, downstream = wired
     store.objects["published/CPG-A/dmn/old decision name.dmn"] = (

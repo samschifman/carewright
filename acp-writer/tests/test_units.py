@@ -1,6 +1,8 @@
 """C9 / D16: units are preserved, compared and withheld, never guessed."""
 
 import json
+from copy import deepcopy
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -15,6 +17,7 @@ from acp_writer.nodes.dmn_executor import (
 from acp_writer.planning_brief import DMNAuditEntry
 from acp_writer.review_findings import collect_findings
 from acp_writer.services.artifact_resolver import enrich_run_detail
+from acp_writer.tools.bundle_inventory import build_bundle_inventory
 from acp_writer.tools.ips_extractor import _extract_obs_value
 from acp_writer.tools.temporal_index import build_temporal_index
 from acp_writer.tools.units import (
@@ -218,6 +221,29 @@ class TestExecutorUnits:
         assert audit["unit_status"] == "not-declared"
         assert audit["observation_backed"] is True
 
+    @pytest.mark.parametrize("coded_input", [True, False])
+    def test_unitless_observation_is_included_in_the_undeclared_unit_advisory(self, coded_input):
+        bundle = _load("ips-no-unit.json")
+        with patch("acp_writer.tools.terminology_lookup.find_candidates", return_value=[]):
+            value, _, audit = _extract_input_value(
+                bundle, "Systolic BP", "number", {},
+                codes=[LOINC_SBP] if coded_input else None,
+                inventory=build_bundle_inventory(bundle),
+            )
+        assert value == 130
+        assert audit["source_unit"] is None
+        findings = collect_findings(
+            bundle=None,
+            brief={"dmn_audit_trail": [{
+                "model_id": "unitless-observation",
+                "input_resolution": {"Systolic BP": audit},
+            }]},
+            workflow_data={},
+        )
+        undeclared = [f for f in findings if f["code"] == "unit-undeclared"]
+        assert len(undeclared) == 1
+        assert undeclared[0]["detail"] == ["Systolic BP=130 no-unit"]
+
     def test_declared_unit_input_filled_by_a_prior_output_is_withheld(self):
         prior = {"m1": {"Metric Value": 130}}
         value, _, audit = _extract_input_value(
@@ -230,6 +256,33 @@ class TestExecutorUnits:
 
 
 class TestTemporalUnits:
+    @pytest.mark.parametrize("declared_unit", ["mm[Hg]", None])
+    def test_default_rate_window_keeps_the_same_baseline_as_an_explicit_year(self, declared_unit):
+        bundle = _load("ips-ucum-code.json")
+        followup = bundle["entry"][-1]["resource"]
+        baseline = deepcopy(followup)
+        reference_date = date(2026, 6, 1)
+        baseline.update(
+            id="baseline",
+            effectiveDateTime=(reference_date - timedelta(days=362)).isoformat(),
+        )
+        baseline["valueQuantity"]["value"] = 120
+        followup["effectiveDateTime"] = reference_date.isoformat()
+        bundle["entry"].append({"resource": baseline})
+        index = build_temporal_index(bundle)
+        implicit = _extract_temporal(
+            bundle, {"function": "rate_of_change", "params": {"code": LOINC_SBP}},
+            index, reference_date, declared_unit=declared_unit,
+        )
+        explicit = _extract_temporal(
+            bundle, {"function": "rate_of_change", "params": {"code": LOINC_SBP, "duration": "P1Y"}},
+            index, reference_date, declared_unit=declared_unit,
+        )
+        assert implicit == explicit
+        assert implicit[0] == pytest.approx(10.1)
+        assert len(implicit[1]) == 2
+        assert len(implicit[2]["observed"]) == 2
+
     def test_observations_in_window_inherits_the_input_unit(self):
         bundle = _load("ips-ucum-code.json")
         value, _, audit = _extract_temporal(

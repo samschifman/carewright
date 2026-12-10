@@ -51,7 +51,7 @@ def deploy_model(
     validation = validate(dmn_xml)
     engine_validated = True
     if validation is None:
-        if not ALLOW_UNVALIDATED_DMN:
+        if validate_only or not ALLOW_UNVALIDATED_DMN:
             raise DeployError(503, {"error": "decision-engine-unavailable"})
         engine_validated = False
     elif not validation.get("valid", False):
@@ -65,7 +65,7 @@ def deploy_model(
         raise DeployError(422, {"error": "decision-model-id-mismatch"})
 
     if validate_only:
-        return validation if validation is not None else {"valid": True, "messages": []}
+        return validation
 
     summary.source_cpg = source_cpg
     existing = models.get(summary.id)

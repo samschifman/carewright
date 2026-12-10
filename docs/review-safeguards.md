@@ -151,12 +151,16 @@ silently:
   `unit-unsupported`.
 - **not-declared** — the model declares no unit; the recorded value is used and
   an aggregated `unit-undeclared` advisory lists what was used and in what unit.
+  Numeric observations with no recorded unit are included in that advisory.
 - **not-numeric** — a non-numeric value is not passed to a numeric input.
 
 No conversion table ships with the repository. The file is a JSON document with
 a `conversions` list; each entry names a code (`*` for any), a `from` and `to`
 unit and a numeric `factor` (and optional `offset`). A configured but missing file
 means no conversions, and unsupported units continue to be withheld.
+
+A legacy rate-of-change input with no duration uses `P1Y` for unit checks,
+calculation, and audit. Newly deployed models declare the duration.
 
 ## Decision deployment
 
@@ -167,7 +171,9 @@ Every DMN model is deployed through one path, whether it arrives by REST or MCP:
 - **Engine validation is mandatory.** If the decision engine is unreachable the
   deploy is refused with `503 decision-engine-unavailable` unless
   `ACP_ALLOW_UNVALIDATED_DMN=true`, which logs a warning at startup and stores
-  models without engine validation. That flag is for development only.
+  models without engine validation. A validation-only request returns
+  `503 decision-engine-unavailable` whenever the engine cannot be reached,
+  including when the development flag is enabled.
 - **Collisions are explicit.** A model id already owned by a different guideline
   answers `409 decision-model-id-collision` unless the caller asks to replace it;
   an id that does not match the model's own identity answers `422
@@ -183,6 +189,17 @@ version it produced, and accepts string `supersedes` values from older callers.
 **Accepted limit:** single-recommendation ingestion does not carry a contract
 version, so a version check applies to bundles and metadata, not to one
 recommendation sent on its own.
+
+## Published recommendations
+
+The split writer treats each published recommendation bundle as the complete set
+for its guideline. Searchable recommendations and the bundle digest change
+together after the new embeddings are ready. An empty published bundle clears
+the guideline's recommendations. The monolith REST API and MCP batch tools
+continue to accept incremental batches.
+
+If an artifact arrives during the published-artifact scan, the BFF keeps the
+current inventory and retries the listing. Readiness waits for a current listing.
 
 ## Object keys
 
@@ -259,9 +276,11 @@ that code after a later successful re-verification; `GET /careplans/{id}` shows
 the current state.
 
 Before any transaction the write path also checks the **destination binding**:
-the signed record's issuer must be a configured write target, the bundle's patient
-references must name the signed patient, and, in destination mode, the patient
-must exist in the target. A mismatch answers `409 destination-mismatch`,
+the bundle's patient references must name the signed patient. In destination
+mode the signed record's issuer must be a configured write target and the
+patient must exist there. In standalone and import modes the signed approval
+must cover every identifier in the Patient entry, and its conditional create
+must match one of those identifiers. A mismatch answers `409 destination-mismatch`,
 `destination-patient-missing` or `destination-patient-mismatch` with no
 transaction sent. The check runs before the approval job or the local plan record
 is created, so a refused write leaves nothing behind to replay. When the target

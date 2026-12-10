@@ -65,7 +65,6 @@ LITELLM_URL = os.environ.get("LITELLM_URL", "http://localhost:4000")
 LLM_MODEL = os.environ.get("LLM_MODEL", "default")
 
 _guideline_digests: dict[str, str] = {}
-_recommendation_digests: dict[str, dict] = {}
 
 
 @app.get("/health")
@@ -143,10 +142,7 @@ def list_guidelines():
 @app.get("/api/v1/knowledge/recommendations/digests", dependencies=[Depends(require_service_token('SERVICE_TOKEN_ACP_LLM_REASONING'))])
 def recommendation_digests():
     """Ids, counts and digests of the recommendation bundles held, nothing else."""
-    return [
-        {"source_cpg": cpg_id, "count": value["count"], "digest": value["digest"]}
-        for cpg_id, value in sorted(_recommendation_digests.items())
-    ]
+    return api._vector_store.bundle_digests()
 
 
 # --- CPG artifact management (used by cpg-ingester Delivery) ---
@@ -172,6 +168,7 @@ async def register_guideline(request: Request):
 
 @app.post("/api/v1/knowledge/recommendations/batch", status_code=201, dependencies=[Depends(require_service_token('SERVICE_TOKEN_ACP_LLM_REASONING'))])
 async def ingest_recommendation_batch(request: Request):
+    """Replace the complete published recommendation bundle for one guideline."""
     data = await request.json()
     try:
         require_supported_contract_version(data)
@@ -183,11 +180,11 @@ async def ingest_recommendation_batch(request: Request):
         bundle = RecommendationBundle.model_validate(data)
     except Exception:
         return JSONResponse(status_code=400, content={"error": "invalid-payload"})
-    api._vector_store.add_batch(bundle.recommendations)
-    _recommendation_digests[bundle.source_cpg] = {
-        "count": len(bundle.recommendations),
-        "digest": hashlib.sha256(canonical_json(data)).hexdigest(),
-    }
+    digest = hashlib.sha256(canonical_json(data)).hexdigest()
+    try:
+        api._vector_store.replace_by_cpg(bundle.source_cpg, bundle.recommendations, digest)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"error": "invalid-payload"})
     return {
         "source_cpg": bundle.source_cpg,
         "count": len(bundle.recommendations),

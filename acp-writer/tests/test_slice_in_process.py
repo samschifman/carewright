@@ -53,6 +53,7 @@ AUTOMATION_EXTENSION = (
 def _signed_approval(monkeypatch, bundle):
     """Pin the reviewed fixture and sign it through the production record format."""
     from acp_writer.services.reviewer import default_reviewer
+    from acp_writer.services.write_verification import patient_identifier_hashes
     from cpg_contracts.approvals import artifact_revision, sign_record
     signing_key = "synthetic-slice-signing-key"
     monkeypatch.setenv("APPROVAL_SIGNING_KEY", signing_key)
@@ -66,7 +67,7 @@ def _signed_approval(monkeypatch, bundle):
         "sessionSubject": "slice-patient", "issuer": "",
         "destination": {
             "issuer": "", "patientId": "slice-patient", "mode": "standalone",
-            "patientIdentifierHashes": [],
+            "patientIdentifierHashes": patient_identifier_hashes(bundle),
         },
     }, signing_key)
     class Store:

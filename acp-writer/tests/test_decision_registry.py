@@ -100,9 +100,11 @@ class TestBothApps:
         assert registry == {}
 
     @pytest.mark.parametrize("client", [api_client, pod_client])
-    def test_validate_only_reports_unavailable_engine(self, client, registry, monkeypatch):
+    @pytest.mark.parametrize("bypass_enabled", [False, True])
+    def test_validate_only_reports_unavailable_engine(self, client, registry, monkeypatch, bypass_enabled):
         module = "acp_writer.api" if client is api_client else "acp_writer.services.decision_engine"
         monkeypatch.setattr(f"{module}._validate_dmn_with_engine", lambda _xml: None)
+        monkeypatch.setattr(decision_registry, "ALLOW_UNVALIDATED_DMN", bypass_enabled)
 
         response = client.post("/api/v1/decisions/models?validate_only=true", content=DMN)
 

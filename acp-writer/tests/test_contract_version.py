@@ -1,5 +1,6 @@
 """Contract-version refusal at every writer ingestion point (C4 / D11)."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from acp_writer import api as api_module
 from acp_writer import mcp_proxy, mcp_server
 from acp_writer.services.llm_reasoning import app as reasoning_app
 from acp_writer.store.embedding import FakeEmbeddingProvider
+from cpg_contracts.approvals import canonical_json
 
 FIXTURES = Path(__file__).parent.parent.parent / "shared" / "tests" / "fixtures"
 
@@ -91,6 +93,59 @@ def test_invalid_payload_with_a_supported_version_is_400(client):
     )
     assert r.status_code == 400
     assert r.json() == {"error": "invalid-payload"}
+
+
+def test_published_bundle_replaces_search_results_and_digest_together(monkeypatch):
+    provider = FakeEmbeddingProvider(dimensions=8)
+    api_module.init_stores(provider)
+    client = TestClient(reasoning_app, raise_server_exceptions=False)
+    batch_path = "/api/v1/knowledge/recommendations/batch"
+    digest_path = "/api/v1/knowledge/recommendations/digests"
+    bundle = _bundle("1.1")
+    cpg_id = bundle["source_cpg"]
+    retained, removed = bundle["recommendations"][:2]
+    bundle["recommendations"] = [retained, removed]
+    replacement = {**bundle, "recommendations": [retained]}
+    other_cpg = "another-guideline"
+    other_rec = {**retained, "source_cpg": other_cpg, "id": "other-guideline-recommendation"}
+
+    def search(cpg):
+        response = client.post(
+            "/api/v1/knowledge/search", json={"query": removed["title"], "source_cpg": cpg},
+        )
+        assert response.status_code == 200
+        return {item["recommendation"]["id"] for item in response.json()["results"]}
+
+    def digest(expected_bundle):
+        return {
+            "source_cpg": cpg_id,
+            "count": len(expected_bundle["recommendations"]),
+            "digest": hashlib.sha256(canonical_json(expected_bundle)).hexdigest(),
+        }
+
+    assert client.post(batch_path, json=bundle).status_code == 201
+    assert client.post(batch_path, json={
+        **bundle, "source_cpg": other_cpg, "recommendations": [other_rec],
+    }).status_code == 201
+
+    def unavailable(_texts):
+        raise RuntimeError("embedding unavailable")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(provider, "embed", unavailable)
+        assert client.post(batch_path, json=replacement).status_code == 500
+    assert search(cpg_id) == {retained["id"], removed["id"]}
+    assert digest(bundle) in client.get(digest_path).json()
+
+    assert client.post(batch_path, json=replacement).status_code == 201
+    assert search(cpg_id) == {retained["id"]}
+    assert digest(replacement) in client.get(digest_path).json()
+
+    empty = {**bundle, "recommendations": []}
+    assert client.post(batch_path, json=empty).status_code == 201
+    assert search(cpg_id) == set()
+    assert search(other_cpg) == {other_rec["id"]}
+    assert digest(empty) in client.get(digest_path).json()
 
 
 @pytest.mark.parametrize("module", [mcp_server, mcp_proxy])

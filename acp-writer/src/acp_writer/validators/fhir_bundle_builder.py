@@ -14,6 +14,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote
 
 from acp_writer.planning_brief import ActivityType, PlanningBrief
 from acp_writer.services import ai_transparency as ait
@@ -53,6 +54,14 @@ def patient_identifiers(patient_demographics: dict[str, Any] | None) -> list[dic
         ident for ident in (patient_demographics or {}).get("identifiers") or []
         if isinstance(ident, dict) and ident.get("system") and ident.get("value")
     ]
+
+
+@trace_safe(name="fhir.patient_identifier_criterion")
+def patient_identifier_criterion(system: str, value: str) -> str:
+    """Format an exact FHIR token search for a conditional Patient create."""
+    escaped_system = re.sub(r"([\\$,|])", r"\\\1", system)
+    escaped_value = re.sub(r"([\\$,|])", r"\\\1", value)
+    return f"identifier={quote(escaped_system, safe=':/')}|{quote(escaped_value, safe=':/')}"
 
 
 def _uuid() -> str:
@@ -162,7 +171,7 @@ def build_fhir_bundle(
             "request": {
                 "method": "POST",
                 "url": "Patient",
-                "ifNoneExist": f"identifier={first['system']}|{first['value']}",
+                "ifNoneExist": patient_identifier_criterion(first["system"], first["value"]),
             },
         }
         entries.append(patient_entry)

@@ -19,6 +19,7 @@ from acp_writer.services.ai_transparency import (
 )
 from acp_writer.services.automation_publisher import AutomationPublisher
 from acp_writer.services.job_store import JobStore
+from acp_writer.services.write_verification import identifier_hash
 
 
 def _bundle():
@@ -86,7 +87,10 @@ def _bundle():
         "entry": [
             {
                 "fullUrl": patient_urn,
-                "resource": {"resourceType": "Patient", "id": "patient-1"},
+                "resource": {
+                    "resourceType": "Patient", "id": "patient-1",
+                    "identifier": [{"system": "http://hospital.example/mrn", "value": "x"}],
+                },
                 "request": {
                     "method": "POST",
                     "url": "Patient",
@@ -164,7 +168,7 @@ _APPROVAL_RECORD = {
         "issuer": "",
         "patientId": "patient-1",
         "mode": "standalone",
-        "patientIdentifierHashes": [],
+        "patientIdentifierHashes": [identifier_hash("http://hospital.example/mrn", "x")],
     },
 }
 _VERIFIED = {"status": "verified", "checked": 1, "unresolved": []}
@@ -716,25 +720,25 @@ def test_reconcile_verifies_a_written_plan_with_no_automations(tmp_path):
     assert current["state"] == "not-applicable"
 
 
-def test_reconciler_does_not_replay_a_write_whose_destination_check_fails(tmp_path):
+@pytest.mark.parametrize(("change", "error"), [
+    ("issuer", "destination-mismatch"),
+    ("conditional match", "destination-patient-mismatch"),
+])
+def test_reconciler_does_not_replay_a_write_whose_destination_check_fails(tmp_path, change, error):
     publisher = _publisher(tmp_path)
-    forged_record = {
-        "issuer": "https://issuer.example",
-        "sessionSubject": "patient-1",
-        "destination": {
-            "issuer": "https://other.example",
-            "patientId": "patient-1",
-            "mode": "standalone",
-            "patientIdentifierHashes": [],
-        },
-    }
+    record = deepcopy(_APPROVAL_RECORD)
+    bundle = _bundle()
+    if change == "issuer":
+        record["destination"]["issuer"] = "https://other.example"
+    else:
+        bundle["entry"][0]["request"]["ifNoneExist"] = "identifier=http://hospital.example/mrn|other"
     job = publisher.start_approval(
         "cp-1",
         [{"automation_id": "automation-1", "revision": "0123456789ab"}],
         {"display": "Dr Example"},
         datetime(2026, 10, 9, tzinfo=timezone.utc),
-        bundle=_bundle(),
-        approval_record=forged_record,
+        bundle=bundle,
+        approval_record=record,
     )
     fhir = _Client(get_result={"entry": []})
 
@@ -742,7 +746,7 @@ def test_reconciler_does_not_replay_a_write_whose_destination_check_fails(tmp_pa
 
     current = publisher.store.get("cp-1", job["job_id"])
     assert current["state"] == "refused"
-    assert current["last_error"] == "destination-mismatch"
+    assert current["last_error"] == error
     assert fhir.posts == []
 
     # A refused job is terminal: a second reconcile must not replay it.

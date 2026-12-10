@@ -5,7 +5,7 @@ medications, and allergies for downstream guideline matching.
 """
 
 import logging
-from typing import Any
+from typing import Any, Iterator
 
 from acp_writer.state import CarePlanComposerState
 from cpg_contracts.tracing import trace_safe
@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 CLINICAL_STATUS_SYSTEM = "http://terminology.hl7.org/CodeSystem/condition-clinical"
 VERIFICATION_EXCLUDED = frozenset({"refuted", "entered-in-error"})
 ALLERGY_SECTION_LOINC = "48765-2"
+LIST_EMPTY_REASON_SYSTEM = "http://terminology.hl7.org/CodeSystem/list-empty-reason"
 
 
 def _get_resources(bundle: dict, resource_type: str) -> list[dict]:
@@ -69,24 +70,14 @@ def _reaction_manifestations(allergy: dict) -> list[str]:
     return manifestations
 
 
-def _has_allergy_section(bundle: dict) -> bool:
-    """True when the IPS Composition declares the allergies section."""
-    def walk(sections: list) -> bool:
-        for section in sections or []:
-            if not isinstance(section, dict):
-                continue
-            code = section.get("code") or {}
-            for coding in code.get("coding") or []:
-                if coding.get("code") == ALLERGY_SECTION_LOINC:
-                    return True
-            if walk(section.get("section")):
-                return True
-        return False
-
-    for composition in _get_resources(bundle, "Composition"):
-        if walk(composition.get("section")):
-            return True
-    return False
+def _allergy_sections(sections: list | None) -> Iterator[dict]:
+    for section in sections or []:
+        if not isinstance(section, dict):
+            continue
+        code = section.get("code") or {}
+        if any(coding.get("code") == ALLERGY_SECTION_LOINC for coding in code.get("coding") or []):
+            yield section
+        yield from _allergy_sections(section.get("section"))
 
 
 def _extract_allergies(bundle: dict) -> list[dict]:
@@ -119,12 +110,22 @@ def _extract_allergies(bundle: dict) -> list[dict]:
     return entries
 
 
+@trace_safe(name="condition_scanner.allergy_status")
 def _allergy_status(bundle: dict, allergies: list[dict]) -> str:
     if allergies:
         return "recorded"
-    if _get_resources(bundle, "AllergyIntolerance") or _has_allergy_section(bundle):
-        return "none-recorded"
-    return "unavailable"
+    status = "none-recorded" if _get_resources(bundle, "AllergyIntolerance") else "unavailable"
+    for composition in _get_resources(bundle, "Composition"):
+        for section in _allergy_sections(composition.get("section")):
+            empty_reason = section.get("emptyReason")
+            if empty_reason and not any(
+                coding.get("code") == "nilknown"
+                and coding.get("system") in (None, LIST_EMPTY_REASON_SYSTEM)
+                for coding in empty_reason.get("coding") or []
+            ):
+                return "unavailable"
+            status = "none-recorded"
+    return status
 
 
 def _extract_patient_demographics(patient: dict, entry: dict | None = None) -> dict[str, Any]:

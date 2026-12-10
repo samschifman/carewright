@@ -64,7 +64,7 @@ completed.
 | `guideline` | `scope-has-exclusions` | advisory | a matching guideline was not applied because its scope text contains an exclusion |
 | `safety` | `allergy-not-assessed` | advisory | a recorded allergy has no assessment |
 | `safety` | `allergy-conflict` | advisory | an allergy assessment is `conflict` or `uncertain` |
-| `safety` | `allergy-data-unavailable` | advisory | the patient summary carried no allergy information at all |
+| `safety` | `allergy-data-unavailable` | advisory | the patient summary had no allergy information or marked it unavailable |
 | `provenance` | `unverified-citation` | advisory | a goal or activity citation could not be verified |
 
 ## What approval requires
@@ -125,8 +125,8 @@ composer's assessments:
 
 - an allergy with no assessment is `allergy-not-assessed`;
 - an assessment of `conflict` or `uncertain` is `allergy-conflict`;
-- a summary that carried no allergy information at all is
-  `allergy-data-unavailable`, so "no allergies" is never inferred from silence.
+- a summary with no allergy information, including an allergies section marked
+  unavailable, raises `allergy-data-unavailable`.
 
 ## Traceability
 
@@ -207,10 +207,12 @@ A transaction that returns `2xx` is **delivered**. It is not yet trusted:
 
 1. The local record becomes `active` only after delivery; otherwise it stays
    `approved-undelivered`.
-2. The writer reads the plan back from the destination and resolves every
-   reference of the approved transaction: the CarePlan's subject, addresses,
-   goals and activities, and each written Provenance's target and agents. The
-   result is `verification: {status, checked, unresolved}` with `status` one of
+2. The writer reads the plan back from the destination and checks the CarePlan's
+   subject, addresses, goals, activities and per-activity automation links
+   against the approved transaction. It also checks references on the written
+   Provenances, Tasks and DocumentReferences. Relative references and absolute
+   references under the configured FHIR base are equivalent. The result is
+   `verification: {status, checked, unresolved}` with `status` one of
    `verified`, `failed` or `unavailable`.
 3. **Automations are not published unless verification is `verified`.** The
    publisher is the single gate every path reaches — inline, retries, the retry

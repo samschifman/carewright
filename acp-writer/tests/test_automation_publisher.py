@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
+import pytest
 import requests
 
 from acp_writer.services.ai_transparency import (
@@ -503,23 +504,10 @@ def test_approving_recovery_resends_confirmed_absent_fhir_write_without_automati
 def test_crash_after_fhir_write_redrive_recovers_without_duplicate_transaction(tmp_path):
     publisher = _publisher(tmp_path)
     job = _job(publisher)
-    recovered_careplan = deepcopy(job["bundle"]["entry"][1]["resource"])
-    recovered_careplan["id"] = "careplan-server"
-    recovered_careplan["subject"]["reference"] = "Patient/patient-server"
-    for activity in recovered_careplan["activity"]:
-        for extension in activity.get("extension", []):
-            for item in extension.get("extension", []):
-                reference = item.get("valueReference", {}).get("reference")
-                if reference == "urn:uuid:doc-1":
-                    item["valueReference"]["reference"] = "DocumentReference/doc-server"
-                elif reference == "urn:uuid:task-1":
-                    item["valueReference"]["reference"] = "Task/task-server"
+    resources = _served_resources(job["bundle"], _response(job["bundle"]))
     fhir = _Client(
-        get_result={"entry": [{"resource": recovered_careplan}]},
-        resources={
-            "CarePlan/careplan-server": recovered_careplan,
-            "Patient/patient-server": {"resourceType": "Patient"},
-        },
+        get_result={"entry": [{"resource": resources["CarePlan/careplan-server"]}]},
+        resources=resources,
     )
     automation = _Client()
     publisher.reconcile_on_start(fhir, automation)
@@ -580,13 +568,7 @@ def test_approving_job_reconcile_redrives_when_fhir_has_no_matching_careplan(tmp
 
     fhir = FhirClient(
         get_result={"entry": []},
-        resources={
-            "CarePlan/careplan-server": {
-                "resourceType": "CarePlan",
-                "subject": {"reference": "Patient/patient-server"},
-            },
-            "Patient/patient-server": {"resourceType": "Patient"},
-        },
+        resources=_served_resources(job["bundle"], transaction_response),
     )
     automation = _Client()
     publisher.reconcile_on_start(fhir, automation)
@@ -668,15 +650,10 @@ def test_publish_refuses_a_job_without_a_verified_readback(tmp_path):
 def test_reconcile_verifies_a_written_job_before_it_publishes(tmp_path):
     publisher = _publisher(tmp_path)
     job = _job(publisher)
-    pending = publisher.record_write(job, _response(job["bundle"]), verification=None)
+    response = _response(job["bundle"])
+    pending = publisher.record_write(job, response, verification=None)
     publisher.store.put(pending)
-    fhir = _Client(resources={
-        "CarePlan/careplan-server": {
-            "resourceType": "CarePlan",
-            "subject": {"reference": "Patient/patient-server"},
-        },
-        "Patient/patient-server": {"resourceType": "Patient"},
-    })
+    fhir = _Client(resources=_served_resources(job["bundle"], response))
     automation = _Client()
 
     publisher.reconcile_on_start(fhir, automation)
@@ -687,23 +664,30 @@ def test_reconcile_verifies_a_written_job_before_it_publishes(tmp_path):
     assert len(automation.posts) == 1
 
 
-def test_reconcile_publishes_nothing_when_the_readback_fails(tmp_path):
+@pytest.mark.parametrize(("change", "path"), [
+    ("missing patient", "subject"),
+    ("changed task patient", "for"),
+])
+def test_reconcile_publishes_nothing_when_the_readback_fails(tmp_path, change, path):
     publisher = _publisher(tmp_path)
     job = _job(publisher)
-    pending = publisher.record_write(job, _response(job["bundle"]), verification=None)
+    response = _response(job["bundle"])
+    pending = publisher.record_write(job, response, verification=None)
     publisher.store.put(pending)
-    fhir = _Client(resources={
-        "CarePlan/careplan-server": {
-            "resourceType": "CarePlan",
-            "subject": {"reference": "Patient/patient-server"},
-        },
-    })
+    resources = _served_resources(job["bundle"], response)
+    if change == "missing patient":
+        resources.pop("Patient/patient-server")
+    else:
+        resources["Patient/another"] = {"resourceType": "Patient", "id": "another"}
+        resources["Task/task-server"]["for"]["reference"] = "Patient/another"
+    fhir = _Client(resources=resources)
     automation = _Client()
 
     publisher.reconcile_on_start(fhir, automation)
 
     current = publisher.store.get("cp-1", job["job_id"])
     assert current["verification"]["status"] == "failed"
+    assert any(item["path"] == path for item in current["verification"]["unresolved"])
     assert current["state"] == "pending"
     assert current["last_error"] == "write-unverified"
     assert automation.posts == []
@@ -803,22 +787,11 @@ def test_recovery_of_a_literal_mode_job_succeeds(tmp_path, monkeypatch):
         bundle=_literal_bundle(),
         approval_record=literal_record,
     )
-    recovered_careplan = deepcopy(job["bundle"]["entry"][0]["resource"])
-    recovered_careplan["id"] = "careplan-server"
-    for activity in recovered_careplan["activity"]:
-        for extension in activity.get("extension", []):
-            for item in extension.get("extension", []):
-                reference = item.get("valueReference", {}).get("reference")
-                if reference == "urn:uuid:doc-1":
-                    item["valueReference"]["reference"] = "DocumentReference/doc-server"
-                elif reference == "urn:uuid:task-1":
-                    item["valueReference"]["reference"] = "Task/task-server"
+    resources = _served_resources(job["bundle"], _response(job["bundle"]))
+    resources["Patient/patient-1"] = {"resourceType": "Patient", "id": "patient-1"}
     fhir = _Client(
-        get_result={"entry": [{"resource": recovered_careplan}]},
-        resources={
-            "CarePlan/careplan-server": recovered_careplan,
-            "Patient/patient-1": {"resourceType": "Patient"},
-        },
+        get_result={"entry": [{"resource": resources["CarePlan/careplan-server"]}]},
+        resources=resources,
     )
     automation = _Client()
 

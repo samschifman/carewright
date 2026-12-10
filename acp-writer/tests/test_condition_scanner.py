@@ -3,7 +3,10 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from acp_writer.nodes.condition_scanner import condition_scanner
+from acp_writer.review_findings import collect_findings
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 DATA_DIR = PROJECT_ROOT / "mock-EHR" / "data"
@@ -229,6 +232,34 @@ class TestConditionScanner:
         )
         result = condition_scanner({"ips_bundle": bundle})
         assert result["patient_demographics"]["allergy_status"] == "none-recorded"
+
+    @pytest.mark.parametrize(("reason", "expected"), [
+        ("unavailable", "unavailable"),
+        ("withheld", "unavailable"),
+        ("nilknown", "none-recorded"),
+    ])
+    def test_allergy_section_empty_reason_controls_the_review_warning(self, reason, expected):
+        section = {
+            "code": {"coding": [{"system": "http://loinc.org", "code": "48765-2"}]},
+            "emptyReason": {"coding": [{
+                "system": "http://terminology.hl7.org/CodeSystem/list-empty-reason",
+                "code": reason,
+            }]},
+        }
+        bundle = self._bundle(composition={
+            "resourceType": "Composition",
+            "section": [{"section": [section]}],
+        })
+        result = condition_scanner({"ips_bundle": bundle})
+        demographics = result["patient_demographics"]
+        assert demographics["allergy_status"] == expected
+        findings = collect_findings(
+            bundle=None, brief=None,
+            workflow_data={"patientData": {"patient_demographics": demographics}},
+        )
+        assert [f["severity"] for f in findings if f["code"] == "allergy-data-unavailable"] == (
+            ["advisory"] if expected == "unavailable" else []
+        )
 
     def test_no_allergy_information_is_unavailable(self):
         result = condition_scanner(

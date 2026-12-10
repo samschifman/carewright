@@ -17,6 +17,7 @@ from acp_writer.services.write_verification import (
     verify_written_references,
 )
 from acp_writer.validators.fhir_bundle_builder import build_fhir_bundle
+from tests.test_fhir_automation_shapes import _automation, _brief as _brief_with_automation
 
 ISSUER = 'https://ehr.example/fhir/R4/'
 OTHER_ISSUER = 'https://other.example/fhir/R4/'
@@ -408,6 +409,95 @@ def test_a_dropped_reference_in_the_server_copy_is_missing():
     assert result['status'] == 'failed'
     assert any(
         item['reason'] == 'missing-reference' and item['path'] == 'addresses'
+        for item in result['unresolved']
+    )
+
+
+@pytest.fixture
+def automation_readback():
+    brief = _brief_with_automation()
+    brief.activities[0].automations.append(_automation())
+    bundle = build_fhir_bundle(
+        brief,
+        patient_demographics={'id': PATIENT, 'identifiers': IDENTIFIERS},
+        careplan_id='workflow-7',
+        patient_in_destination=True,
+    )
+    server = FakeReadback(bundle)
+    server.add('Patient/' + PATIENT, {'resourceType': 'Patient', 'id': PATIENT})
+    server.add('Patient/another', {'resourceType': 'Patient', 'id': 'another'})
+    return bundle, server
+
+
+def test_an_unchanged_automation_reads_back_verified(automation_readback):
+    bundle, server = automation_readback
+    result = verify_written_references(bundle, server.ids, base_url=ISSUER, get=server)
+    assert result['status'] == 'verified', result
+
+
+@pytest.mark.parametrize('swap_definitions', [False, True])
+def test_readback_keeps_each_automation_definition_paired_with_its_task(
+    automation_readback, swap_definitions,
+):
+    bundle, server = automation_readback
+    careplan = next(resource for resource in server.resources.values()
+                    if resource['resourceType'] == 'CarePlan')
+    links = careplan['activity'][0]['extension']
+    links.reverse()
+    if swap_definitions:
+        first, second = (link['extension'][0] for link in links)
+        first['valueReference'], second['valueReference'] = second['valueReference'], first['valueReference']
+    result = verify_written_references(bundle, server.ids, base_url=ISSUER, get=server)
+    assert result['status'] == ('failed' if swap_definitions else 'verified'), result
+
+
+@pytest.mark.parametrize(('resource_type', 'path', 'mutate'), [
+    ('CarePlan', 'activity[activity-home-bp].extension.activity-automation',
+     lambda resource: resource['activity'][0].pop('extension')),
+    ('Task', 'for', lambda resource: resource['for'].update(reference='Patient/another')),
+    ('Task', 'input.process-definition',
+     lambda resource: resource['input'][0]['type']['coding'][0].update(code='parameter')),
+    ('DocumentReference', 'subject',
+     lambda resource: resource['subject'].update(reference='Patient/another')),
+    ('DocumentReference', 'context.related',
+     lambda resource: resource['context']['related'].pop()),
+])
+def test_mismatched_automation_references_fail_readback(automation_readback, resource_type, path, mutate):
+    bundle, server = automation_readback
+    reference, resource = next(
+        (reference, resource) for reference, resource in server.resources.items()
+        if resource['resourceType'] == resource_type
+    )
+    mutate(resource)
+    result = verify_written_references(bundle, server.ids, base_url=ISSUER, get=server)
+    assert result['status'] == 'failed', result
+    assert any(
+        item['from'] == reference and item['path'] == path and item['reason'] == 'missing-reference'
+        for item in result['unresolved']
+    )
+
+
+def test_relative_and_same_base_absolute_references_are_equivalent(automation_readback):
+    bundle, server = automation_readback
+    references = {reference: ISSUER + reference for reference in server.resources}
+    for reference, resource in server.resources.items():
+        server.resources[reference] = _rewrite_refs(resource, references)
+    result = verify_written_references(bundle, server.ids, base_url=ISSUER, get=server)
+    assert result['status'] == 'verified', result
+    assert len(server.calls) == len(set(server.calls))
+
+
+def test_an_absolute_reference_to_another_base_on_the_same_host_is_rejected(automation_readback):
+    bundle, server = automation_readback
+    careplan = next(resource for resource in server.resources.values()
+                    if resource['resourceType'] == 'CarePlan')
+    other_destination = ISSUER.rstrip('/') + '-other/' + careplan['subject']['reference']
+    careplan['subject']['reference'] = other_destination
+    result = verify_written_references(bundle, server.ids, base_url=ISSUER, get=server)
+    assert result['status'] == 'failed'
+    assert other_destination not in server.calls
+    assert any(
+        item['reference'] == other_destination and item['reason'] == 'foreign-reference'
         for item in result['unresolved']
     )
 

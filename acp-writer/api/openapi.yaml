@@ -797,10 +797,11 @@ components:
     WriteVerification:
       type: object
       description: >
-        Post-write readback of the approved transaction. `verified` means every
-        approved reference was read back under a server id; `failed` lists the
-        references that did not resolve; `unavailable` means the scan could not
-        be completed and nothing may be published from it.
+        Post-write verification of the CarePlan, Provenance, Task and
+        DocumentReference references in the approved transaction. `verified`
+        means the checked references matched and resolved. `failed` lists
+        references that differed or could not be resolved. `unavailable` means
+        the scan could not be completed.
       required: [status, checked]
       properties:
         status:

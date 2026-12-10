@@ -15,8 +15,15 @@ import requests
 from cpg_contracts.tracing import trace_safe
 from fastapi import HTTPException
 
+from acp_writer.services.ai_transparency import ACTIVITY_AUTOMATION_EXT
+
 _PATIENT_ID = re.compile(r"[A-Za-z0-9.-]{1,64}")
+_REST_REFERENCE = re.compile(
+    r"[A-Z][A-Za-z0-9]*/[A-Za-z0-9.-]{1,64}(?:/_history/[A-Za-z0-9.-]{1,64})?"
+)
 MAX_REFERENCES = 200
+ReferenceGroup = tuple[str | None, ...]
+References = dict[str, list[ReferenceGroup]]
 
 
 class DestinationUnreachable(Exception):
@@ -195,83 +202,128 @@ def check_destination(
     return {"identity_check": "checked"}
 
 
-def _reference_list(resource: dict, path: str) -> list[str]:
-    values: list[str] = []
-    for value in resource.get(path) or []:
-        reference = (value or {}).get("reference") if isinstance(value, dict) else None
-        if isinstance(reference, str) and reference:
-            values.append(reference)
-    return values
+def _reference(value: Any) -> str | None:
+    reference = value.get("reference") if isinstance(value, dict) else None
+    return reference if isinstance(reference, str) and reference else None
 
 
-def _careplan_references(resource: dict) -> dict[str, list[str]]:
-    subject = (resource.get("subject") or {}).get("reference")
-    activities: list[str] = []
-    for item in resource.get("activity") or []:
-        if not isinstance(item, dict):
+def _reference_groups(*values: Any) -> list[ReferenceGroup]:
+    return [(reference,) for value in values if (reference := _reference(value))]
+
+
+@trace_safe(name="write_verification.careplan_references")
+def _careplan_references(resource: dict) -> References:
+    references = {
+        "subject": _reference_groups(resource.get("subject")),
+        "addresses": _reference_groups(*(resource.get("addresses") or [])),
+        "goal": _reference_groups(*(resource.get("goal") or [])),
+        "activity": [],
+    }
+    for index, activity in enumerate(resource.get("activity") or []):
+        if not isinstance(activity, dict):
             continue
-        reference = item.get("reference")
-        value = reference.get("reference") if isinstance(reference, dict) else None
-        if isinstance(value, str) and value:
-            activities.append(value)
+        references["activity"].extend(_reference_groups(activity.get("reference")))
+        activity_id = activity.get("id") or f"#{index}"
+        path = f"activity[{activity_id}].extension.activity-automation"
+        for extension in activity.get("extension") or []:
+            if extension.get("url") != ACTIVITY_AUTOMATION_EXT:
+                continue
+            links: dict[str, list[str]] = {"definition": [], "instance": []}
+            for part in extension.get("extension") or []:
+                name = part.get("url")
+                reference = _reference(part.get("valueReference"))
+                if name in links and reference:
+                    links[name].append(reference)
+            # Keep the definition and instance paired even if extensions are reordered.
+            references.setdefault(path, []).append(
+                (*sorted(links["definition"]), None, *sorted(links["instance"]))
+            )
+    return references
+
+
+def _provenance_references(resource: dict) -> References:
     return {
-        "subject": [subject] if isinstance(subject, str) and subject else [],
-        "addresses": _reference_list(resource, "addresses"),
-        "goal": _reference_list(resource, "goal"),
-        "activity": activities,
+        "target": _reference_groups(*(resource.get("target") or [])),
+        "agent.who": _reference_groups(*(
+            agent.get("who") for agent in resource.get("agent") or [] if isinstance(agent, dict)
+        )),
+        "entity.what": _reference_groups(*(
+            entity.get("what") for entity in resource.get("entity") or [] if isinstance(entity, dict)
+        )),
     }
 
 
-def _provenance_references(resource: dict) -> dict[str, list[str]]:
-    agents = [
-        ((agent or {}).get("who") or {}).get("reference")
-        for agent in resource.get("agent") or []
-        if isinstance(agent, dict)
-    ]
-    entities = [
-        ((entity or {}).get("what") or {}).get("reference")
-        for entity in resource.get("entity") or []
-        if isinstance(entity, dict)
-    ]
+@trace_safe(name="write_verification.task_references")
+def _task_references(resource: dict) -> References:
     return {
-        "target": _reference_list(resource, "target"),
-        "agent.who": [value for value in agents if isinstance(value, str) and value],
-        "entity.what": [value for value in entities if isinstance(value, str) and value],
+        "for": _reference_groups(resource.get("for")),
+        "focus": _reference_groups(resource.get("focus")),
+        "basedOn": _reference_groups(*(resource.get("basedOn") or [])),
+        "input.process-definition": _reference_groups(*(
+            item.get("valueReference") for item in resource.get("input") or []
+            if any(coding.get("code") == "process-definition"
+                   for coding in (item.get("type") or {}).get("coding") or [])
+        )),
     }
 
 
-def _translate(reference: str, id_map: dict[str, str]) -> str | None:
-    if reference in id_map:
-        return id_map[reference]
-    if reference.startswith("urn:"):
+@trace_safe(name="write_verification.document_references")
+def _document_references(resource: dict) -> References:
+    return {
+        "subject": _reference_groups(resource.get("subject")),
+        "context.related": _reference_groups(*((resource.get("context") or {}).get("related") or [])),
+    }
+
+
+_REFERENCE_EXTRACTORS = {
+    "CarePlan": _careplan_references,
+    "DocumentReference": _document_references,
+    "Provenance": _provenance_references,
+    "Task": _task_references,
+}
+
+
+def _local_reference(reference: str, base_url: str) -> str | None:
+    """Return the destination-relative reference, preserving a version if present."""
+    prefix = base_url.rstrip("/") + "/"
+    relative = reference[len(prefix):] if reference.startswith(prefix) else reference.removeprefix("/")
+    if not _REST_REFERENCE.fullmatch(relative) or any(
+        part in {".", ".."} for part in relative.split("/")
+    ):
         return None
-    return reference
+    return relative
 
 
+@trace_safe(name="write_verification.compare_references")
 def _compare(
-    *, from_ref: str, approved: dict[str, list[str]], stored: dict[str, list[str]],
-    id_map: dict[str, str], unresolved: list[dict],
+    *, from_ref: str, approved: References, stored: References,
+    id_map: dict[str, str], base_url: str, unresolved: list[dict],
 ) -> None:
-    for path, expected_values in approved.items():
-        expected = [value for value in (_translate(v, id_map) for v in expected_values) if value]
-        actual = stored.get(path) or []
-        missing = [value for value in expected if value not in actual]
-        extra = [value for value in actual if value not in expected]
-        for reference in missing:
-            unresolved.append({
-                "from": from_ref, "path": path, "reference": reference,
-                "reason": "missing-reference",
-            })
-        for reference in extra:
-            unresolved.append({
-                "from": from_ref, "path": path, "reference": reference,
-                "reason": "unexpected-reference",
-            })
+    def normalized(groups: list[ReferenceGroup], mapping: dict[str, str]) -> dict[ReferenceGroup, None]:
+        result = {}
+        for group in groups:
+            translated = (mapping.get(value, value) if value else None for value in group)
+            canonical = tuple(
+                (_local_reference(value, base_url) or value) if value else None
+                for value in translated
+            )
+            result[canonical] = None
+        return result
 
-
-def _under_base(reference: str, base_url: str) -> bool:
-    base = base_url.rstrip("/")
-    return reference == base or reference.startswith(base + "/")
+    for path in dict.fromkeys([*approved, *stored]):
+        expected = normalized(approved.get(path, []), id_map)
+        actual = normalized(stored.get(path, []), {})
+        for reason, groups, other in (
+            ("missing-reference", expected, actual),
+            ("unexpected-reference", actual, expected),
+        ):
+            for group in groups:
+                if group in other:
+                    continue
+                for reference in filter(None, group):
+                    unresolved.append({
+                        "from": from_ref, "path": path, "reference": reference, "reason": reason,
+                    })
 
 
 @trace_safe(name="write_verification.verify_written_references")
@@ -283,7 +335,7 @@ def verify_written_references(
     headers: dict[str, str] | None = None,
     get: Callable[..., Any] | None = None,
 ) -> dict:
-    """Read the written plan back and resolve every approved reference."""
+    """Compare the destination's plan and automation references with the approved bundle."""
     entries = _entries(bundle)
     unresolved: list[dict] = []
     id_map = server_ids if isinstance(server_ids, dict) else {}
@@ -311,17 +363,11 @@ def verify_written_references(
         get = requests.get
     headers = headers or {}
     careplan_ref = id_map[careplan_entry["fullUrl"]]
-    provenance_refs = [
-        id_map[entry["fullUrl"]]
-        for entry in entries
-        if (entry.get("resource") or {}).get("resourceType") == "Provenance"
-    ]
+    reads: dict[str, tuple[dict | None, str | None]] = {}
 
-    def _read(reference: str) -> tuple[dict | None, str | None]:
-        """Read one resource; ``(None, reason)`` means the scan is incomplete."""
-        url = reference if "://" in reference else f"{base_url.rstrip('/')}/{reference.lstrip('/')}"
-        if "://" in reference and not _under_base(reference, base_url):
-            return None, "foreign-reference"
+    @trace_safe(name="write_verification.read_resource")
+    def _fetch(reference: str) -> tuple[dict | None, str | None]:
+        url = f"{base_url.rstrip('/')}/{reference}"
         try:
             response = get(url, headers=headers, timeout=10)
         except requests.RequestException:
@@ -337,49 +383,49 @@ def verify_written_references(
             return None, "unavailable"
         return (body if isinstance(body, dict) else None), None
 
-    careplan, reason = _read(careplan_ref)
-    if reason == "unavailable":
-        return {"status": "unavailable", "checked": 0, "unresolved": []}
-    if careplan is None:
-        unresolved.append({
-            "from": careplan_ref, "path": "", "reference": careplan_ref,
-            "reason": reason or "not-found",
-        })
-        return {"status": "failed", "checked": 0, "unresolved": unresolved}
+    def _read(reference: str) -> tuple[dict | None, str | None]:
+        local = _local_reference(reference, base_url)
+        if local is None:
+            return None, "foreign-reference"
+        if local not in reads:
+            reads[local] = _fetch(local)
+        return reads[local]
 
-    stored_careplan = _careplan_references(careplan)
-    approved_careplan = _careplan_references(careplan_entry["resource"])
-    collected: dict[str, tuple[str, str]] = {}
-    for path, values in stored_careplan.items():
-        for reference in values:
-            collected.setdefault(reference, (careplan_ref, path))
-    if len(collected) > MAX_REFERENCES:
-        return {"status": "unavailable", "checked": 0, "unresolved": [{
-            "from": careplan_ref, "path": "", "reference": "",
-            "reason": "too-many-references",
-        }]}
-
-    stored_provenances: dict[str, dict[str, list[str]]] = {}
-    approved_provenances: dict[str, dict[str, list[str]]] = {}
-    for provenance_entry in entries:
-        resource = provenance_entry.get("resource") or {}
-        if resource.get("resourceType") != "Provenance":
-            continue
-        reference = id_map[provenance_entry["fullUrl"]]
-        stored, reason = _read(reference)
+    collected: dict[str, tuple[str, str, str]] = {}
+    reference_entries = [careplan_entry]
+    reference_entries.extend(
+        entry for entry in entries
+        if (entry.get("resource") or {}).get("resourceType") in _REFERENCE_EXTRACTORS
+        and entry is not careplan_entry
+    )
+    for entry in reference_entries:
+        approved = entry["resource"]
+        from_ref = id_map[entry["fullUrl"]]
+        stored, reason = _read(from_ref)
         if reason == "unavailable":
-            return {"status": "unavailable", "checked": 0, "unresolved": []}
+            return {"status": "unavailable", "checked": 0, "unresolved": unresolved}
         if stored is None:
             unresolved.append({
-                "from": reference, "path": "", "reference": reference,
+                "from": from_ref, "path": "", "reference": from_ref,
                 "reason": reason or "not-found",
             })
+            if entry is careplan_entry:
+                return {"status": "failed", "checked": 0, "unresolved": unresolved}
             continue
-        stored_provenances[reference] = _provenance_references(stored)
-        approved_provenances[reference] = _provenance_references(resource)
-        for path, values in stored_provenances[reference].items():
-            for value in values:
-                collected.setdefault(value, (reference, path))
+
+        extract = _REFERENCE_EXTRACTORS[approved["resourceType"]]
+        stored_refs = extract(stored)
+        for path, groups in stored_refs.items():
+            for group in groups:
+                for reference in filter(None, group):
+                    key = _local_reference(reference, base_url) or reference
+                    collected.setdefault(key, (from_ref, path, reference))
+        if len(collected) > MAX_REFERENCES:
+            break
+        _compare(
+            from_ref=from_ref, approved=extract(approved), stored=stored_refs,
+            id_map=id_map, base_url=base_url, unresolved=unresolved,
+        )
 
     if len(collected) > MAX_REFERENCES:
         return {"status": "unavailable", "checked": 0, "unresolved": [{
@@ -388,44 +434,25 @@ def verify_written_references(
         }]}
 
     checked = 0
-    for reference in sorted(collected):
+    for key in sorted(collected):
+        from_ref, path, reference = collected[key]
         if reference.startswith("#"):
             continue
         checked += 1
         if reference.startswith("urn:"):
-            from_ref, path = collected[reference]
             unresolved.append({
                 "from": from_ref, "path": path, "reference": reference,
                 "reason": "urn-reference",
-            })
-            continue
-        if "://" in reference and not _under_base(reference, base_url):
-            from_ref, path = collected[reference]
-            unresolved.append({
-                "from": from_ref, "path": path, "reference": reference,
-                "reason": "foreign-reference",
             })
             continue
         resource, reason = _read(reference)
         if reason == "unavailable":
             return {"status": "unavailable", "checked": checked, "unresolved": unresolved}
         if resource is None:
-            from_ref, path = collected[reference]
             unresolved.append({
                 "from": from_ref, "path": path, "reference": reference,
                 "reason": reason or "not-found",
             })
-
-    _compare(
-        from_ref=careplan_ref, approved=approved_careplan, stored=stored_careplan,
-        id_map=id_map, unresolved=unresolved,
-    )
-    for reference, approved in approved_provenances.items():
-        _compare(
-            from_ref=reference, approved=approved,
-            stored=stored_provenances.get(reference, {}),
-            id_map=id_map, unresolved=unresolved,
-        )
 
     status = "failed" if unresolved else "verified"
     return {"status": status, "checked": checked, "unresolved": unresolved}

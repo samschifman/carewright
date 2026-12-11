@@ -380,6 +380,97 @@ spec:
                 required:
                 - image
                 type: object
+              exposure:
+                description: |-
+                  Exposure configures browser-facing UI exposure. Auto preserves OpenShift
+                  Routes when available and uses HTTPS Ingress on other Kubernetes clusters.
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Annotations supplies controller-specific exposure settings, such as an
+                      Ingress controller's HTTP-to-HTTPS redirect configuration.
+                    type: object
+                  baseDomain:
+                    description: |-
+                      BaseDomain generates a stable pipeline/namespace-specific hostname when
+                      Host is omitted. DNS for this domain must already reach the Ingress controller.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  certificate:
+                    description: |-
+                      Certificate requests cert-manager issuance into an operator-named TLS
+                      Secret. Mutually exclusive with an existing TLSSecretName.
+                    properties:
+                      issuerRef:
+                        description: |-
+                          IssuerRef selects a preconfigured built-in cert-manager issuer. Namespace-
+                          local Issuers must be in the pipeline namespace. No issuer is created.
+                        properties:
+                          kind:
+                            default: Issuer
+                            description: Kind selects a namespace-local Issuer or
+                              cluster-scoped ClusterIssuer.
+                            enum:
+                            - Issuer
+                            - ClusterIssuer
+                            type: string
+                          name:
+                            description: Name is the Issuer/ClusterIssuer resource
+                              name.
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                        required:
+                        - name
+                        type: object
+                    required:
+                    - issuerRef
+                    type: object
+                  host:
+                    description: |-
+                      Host is a DNS hostname, without scheme, port or path. Overrides BaseDomain
+                      generation. Route may allocate a hostname when this is omitted.
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  ingressClassName:
+                    description: |-
+                      IngressClassName selects an installed Ingress controller's class.
+                      Omit to use the cluster's default IngressClass.
+                    minLength: 1
+                    type: string
+                  mode:
+                    default: auto
+                    description: |-
+                      Mode selects route, ingress, or auto (Route when its API is available,
+                      otherwise Ingress). Existing OpenShift resources keep Route exposure.
+                    enum:
+                    - auto
+                    - route
+                    - ingress
+                    type: string
+                  tlsSecretName:
+                    description: |-
+                      TLSSecretName names an existing namespace-local kubernetes.io/tls Secret.
+                      Required for Ingress unless Certificate is configured; never overwritten.
+                      Route retains router-managed edge TLS.
+                    minLength: 1
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: ingress exposure requires host or baseDomain, and tlsSecretName
+                    or certificate
+                  rule: self.mode != 'ingress' || ((has(self.host) || has(self.baseDomain))
+                    && (has(self.tlsSecretName) || has(self.certificate)))
+                - message: tlsSecretName and certificate are mutually exclusive
+                  rule: '!(has(self.tlsSecretName) && has(self.certificate))'
+                - message: baseDomain, ingressClassName, tlsSecretName and certificate
+                    apply only to ingress exposure
+                  rule: self.mode != 'route' || (!has(self.ingressClassName) && !has(self.tlsSecretName)
+                    && !has(self.certificate) && !has(self.baseDomain))
               ingestion:
                 description: Ingestion parses source CPG documents and performs OCR
                   when required.

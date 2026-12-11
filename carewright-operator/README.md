@@ -2,6 +2,13 @@
 
 The operator deploys the CPG Ingester and Care Plan Writer pipelines on OpenShift. It creates OpenShell sandboxes for backend components, Kubernetes Deployments and Services for the BFFs and UIs, UI Routes, and SonataFlow workflows. The [detailed end-to-end guide](docs/openshift-e2e.md) covers recovery and troubleshooting; this README is a concise walkthrough using the validated development configuration.
 
+The UI exposure layer also supports standard Kubernetes HTTPS Ingress, optional
+base-domain hostname generation, and cert-manager certificate provisioning. Route
+and Certificate watches are enabled only when their APIs exist. See
+[UI exposure configuration and limits](docs/ui-exposure.md). This does not yet
+establish full Kubernetes workload compatibility; the walkthrough below remains
+the validated OpenShift path.
+
 Run the commands below from the **CareWright monorepo root**. They target `jrao-carewright`; to use another namespace, copy the [operator overlay](config/overlays/jrao-carewright) and change its namespace, `WATCH_NAMESPACE`, and namespace-qualified service URLs before applying it. Keep this operator-managed path separate from the component `deploy/` scripts in the same namespace. You need `oc` logged in with cluster-admin access, plus `helm`, `jq`, `curl`, `openssl`, a default StorageClass, and OpenShift OVN-Kubernetes. This walkthrough explicitly retains development MinIO storage and an unauthenticated, cluster-internal OpenShell gateway; do not use it for production or real patient data.
 
 ## 1. Install the prerequisites
@@ -32,8 +39,11 @@ OpenShift-only SCC/OLM/registry steps guarded or replaced by a supplied SonataFl
 installer. Fresh manifest installs select SonataFlow controller images from the
 cluster's Linux node architecture and pin controller scheduling accordingly;
 OpenShift OLM remains vendor-managed. See [Kubernetes prerequisites](docs/bootstrap-prerequisites.md#kubernetes--kind-prerequisites-example).
-This is **not full Kind deployment support**: the pipeline controllers still
-require OpenShift Routes. The OpenShift walkthrough below remains unchanged.
+For the operator UI, configure [HTTPS Ingress exposure](docs/ui-exposure.md)
+with a hostname or base domain and existing TLS Secret or cert-manager issuer.
+This is **not yet full Kind deployment validation**: actual workloads, browser
+access, and end-to-end pipeline execution still need a live cluster test. The
+OpenShift walkthrough below remains unchanged.
 
 `LLM_ORIGIN` must be a bare origin, without `/v1`. Its host and port must match the OpenShell `carewright-openai` profile and `spec.llm.url` in **both** pipeline CRs. `LLM_MODEL` is a bootstrap hint; set the model in both CRs too. The key is stored in the namespace Secret `carewright-llm-credentials`, not in a CR or component environment variable.
 

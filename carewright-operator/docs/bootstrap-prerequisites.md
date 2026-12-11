@@ -10,8 +10,10 @@ plaintext access on its *cluster-internal* Service. Do not use this configuratio
 on a shared production cluster or with real patient data.
 
 **Portable prerequisites are not full Kind support.** The pipeline controllers
-still depend on OpenShift Routes. This script does not replace those Routes,
-provide browser-facing ingress/TLS, or establish the A1 go/no-go decision.
+support [HTTPS Ingress exposure](ui-exposure.md) without the Route API, but this
+script does not install a browser-facing ingress controller or configure its
+DNS/TLS issuer. Full workload and browser validation remains separate; bootstrap
+success alone does not establish the A1 go/no-go decision.
 
 The installer needs Bash, `kubectl` or `oc`, `helm`, `jq`, `curl`, `openssl`,
 standard shell utilities, valid cluster credentials, and cluster-admin permissions.

@@ -2,13 +2,14 @@
 
 The operator deploys the CPG Ingester and Care Plan Writer pipelines on OpenShift. It creates OpenShell sandboxes for backend components, Kubernetes Deployments and Services for the BFFs and UIs, UI Routes, and SonataFlow workflows. The [detailed end-to-end guide](docs/openshift-e2e.md) covers recovery and troubleshooting; this README is a concise walkthrough using the validated development configuration.
 
-Run the commands below from the **CareWright monorepo root**. They target `jrao-carewright`; to use another namespace, copy the [operator overlay](config/overlays/jrao-carewright) and change its namespace, `WATCH_NAMESPACE`, and namespace-qualified service URLs before applying it. Keep this operator-managed path separate from the component `deploy/` scripts in the same namespace. You need `oc` logged in with cluster-admin access, plus `helm`, `jq`, `curl`, `openssl`, a default StorageClass, and OpenShift OVN-Kubernetes. This bootstrap uses development MinIO credentials and an unauthenticated, cluster-internal OpenShell gateway; do not use it for production or real patient data.
+Run the commands below from the **CareWright monorepo root**. They target `jrao-carewright`; to use another namespace, copy the [operator overlay](config/overlays/jrao-carewright) and change its namespace, `WATCH_NAMESPACE`, and namespace-qualified service URLs before applying it. Keep this operator-managed path separate from the component `deploy/` scripts in the same namespace. You need `oc` logged in with cluster-admin access, plus `helm`, `jq`, `curl`, `openssl`, a default StorageClass, and OpenShift OVN-Kubernetes. This walkthrough explicitly retains development MinIO storage and an unauthenticated, cluster-internal OpenShell gateway; do not use it for production or real patient data.
 
 ## 1. Install the prerequisites
 
 Keep your Enmaas API key in a local file **outside the repository**. Pass its absolute path, not the key itself:
 
 ```sh
+ARTIFACT_STORE_BACKEND=minio \
 OPENSHELL_DEV_INSECURE=1 \
 LLM_ORIGIN=https://api.enmaas.devshift.net \
 LLM_MODEL=gpt-6-sol \
@@ -16,7 +17,23 @@ LLM_API_KEY_FILE=/absolute/path/to/enmaas-api-key \
 carewright-operator/scripts/bootstrap-prerequisites.sh --namespace jrao-carewright
 ```
 
-The script creates or reuses the namespace, Agent Sandbox and SonataFlow operators, SonataFlowPlatform, MinIO and its `cpg-artifacts` and `cpg-phi` buckets, the OpenShell gateway and service proxy, credential Secrets, and the OpenShell provider profiles. It waits for the prerequisites and prints their URLs and Secret names. It does **not** install the CareWright operator or create pipeline CRs. See the [bootstrap reference](docs/bootstrap-prerequisites.md) for overrides and rerun behavior.
+The explicit `ARTIFACT_STORE_BACKEND=minio` above matches the existing overlay.
+Without that override, bootstrap now defaults to **ODF/NooBaa on OpenShift** and
+**MinIO on Kubernetes**. The ODF path requires an existing healthy ODF/MCG
+installation, creates a dedicated account for both buckets, and prints different
+S3 URL/profile/Secret inputs. Update both pipeline CRs to those inputs before
+applying them; no data migration or manifest rewrite is automatic. See
+[storage backend selection](docs/bootstrap-prerequisites.md#storage-backend-selection).
+
+With the MinIO override, the script creates or reuses the namespace, Agent Sandbox and SonataFlow operators, SonataFlowPlatform, MinIO and its `cpg-artifacts` and `cpg-phi` buckets, the OpenShell gateway and service proxy, credential Secrets, and the OpenShell provider profiles. It waits for the prerequisites and prints their URLs and Secret names. It does **not** install the CareWright operator or create pipeline CRs. See the [bootstrap reference](docs/bootstrap-prerequisites.md) for overrides and rerun behavior.
+
+The bootstrap also accepts an explicitly targeted Kubernetes cluster, with
+OpenShift-only SCC/OLM/registry steps guarded or replaced by a supplied SonataFlow
+installer. Fresh manifest installs select SonataFlow controller images from the
+cluster's Linux node architecture and pin controller scheduling accordingly;
+OpenShift OLM remains vendor-managed. See [Kubernetes prerequisites](docs/bootstrap-prerequisites.md#kubernetes--kind-prerequisites-example).
+This is **not full Kind deployment support**: the pipeline controllers still
+require OpenShift Routes. The OpenShift walkthrough below remains unchanged.
 
 `LLM_ORIGIN` must be a bare origin, without `/v1`. Its host and port must match the OpenShell `carewright-openai` profile and `spec.llm.url` in **both** pipeline CRs. `LLM_MODEL` is a bootstrap hint; set the model in both CRs too. The key is stored in the namespace Secret `carewright-llm-credentials`, not in a CR or component environment variable.
 

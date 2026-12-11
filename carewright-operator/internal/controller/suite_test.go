@@ -67,6 +67,7 @@ var _ = BeforeSuite(func() {
 	testEnv = &envtest.Environment{
 		CRDDirectoryPaths: []string{
 			filepath.Join("..", "..", "config", "crd", "bases"),
+			// Only portable prerequisites; Route fixtures live separately in openshift-crds.
 			filepath.Join("testdata", "crds"),
 		},
 		ErrorIfCRDPathMissing: false,

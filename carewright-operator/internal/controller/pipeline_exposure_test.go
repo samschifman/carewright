@@ -68,7 +68,7 @@ var _ = Describe("Pipeline UI exposure", func() {
 			},
 		}
 
-		exposure, err := reconcileUIExposure(context.Background(), k8sClient, testScheme, owner, uiSpec)
+		exposure, err := reconcileUIExposure(context.Background(), k8sClient, testScheme, owner, uiSpec, appsv1alpha1.UIExposureSpec{Mode: exposureRoute}, uiExposureOptions{RoutesAvailable: true})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(exposure.Created).To(BeTrue())
 		Expect(exposure.Ready).To(BeFalse())
@@ -127,7 +127,7 @@ var _ = Describe("Pipeline UI exposure", func() {
 		}
 		Expect(k8sClient.Update(context.Background(), route)).To(Succeed())
 
-		exposure, err = reconcileUIExposure(context.Background(), k8sClient, testScheme, owner, uiSpec)
+		exposure, err = reconcileUIExposure(context.Background(), k8sClient, testScheme, owner, uiSpec, appsv1alpha1.UIExposureSpec{Mode: exposureRoute}, uiExposureOptions{RoutesAvailable: true})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(exposure.Ready).To(BeTrue())
 		Expect(exposure.URL).To(Equal("https://example-ui.apps.test.example"))

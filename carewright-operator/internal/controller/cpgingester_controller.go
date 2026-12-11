@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,6 +42,7 @@ import (
 
 // CPGIngesterReconciler reconciles a CPGIngester object
 type CPGIngesterReconciler struct {
+	exposureOptions uiExposureOptions
 	client.Client
 	Scheme *runtime.Scheme
 }
@@ -56,6 +59,8 @@ type CPGIngesterReconciler struct {
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups=agents.x-k8s.io,resources=sandboxes,verbs=get;list;watch
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile manages sandboxed processing components and regular UI/BFF Deployments.
@@ -68,6 +73,15 @@ func (r *CPGIngesterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			return ctrl.Result{}, nil
 		}
 		return ctrl.Result{}, err
+	}
+
+	exposureConfig, err := resolveUIExposure(&ingester, ingester.Spec.Exposure, r.exposureOptions.RoutesAvailable)
+	if err != nil {
+		return ctrl.Result{}, reportUIExposureFailure(ctx, r.Client, &ingester, err)
+	}
+
+	if exposureConfig.Certificate != nil && !r.exposureOptions.CertificatesAvailable {
+		return ctrl.Result{}, reportUIExposureFailure(ctx, r.Client, &ingester, fmt.Errorf("managed UI TLS requires cert-manager.io/v1 Certificate; install cert-manager and restart the operator"))
 	}
 
 	artifactStore, err := reconcileArtifactStore(ctx, r.Client, &ingester, ingester.Spec.ArtifactStore)
@@ -123,6 +137,16 @@ func (r *CPGIngesterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	exposure, err := reconcileUIExposure(ctx, r.Client, r.Scheme, &ingester, ingester.Spec.UI, exposureConfig, r.exposureOptions)
+	if err != nil {
+		return ctrl.Result{}, reportUIExposureFailure(ctx, r.Client, &ingester, err)
+	}
+	effective.Status.Endpoints = maps.Clone(effective.Status.Endpoints)
+	if effective.Status.Endpoints == nil {
+		effective.Status.Endpoints = map[string]string{}
+	}
+	effective.Status.Endpoints["ui"] = exposure.URL
+
 	bff, err := reconcileBFFDeployment(ctx, r.Client, r.Scheme, effective, cpgIngesterBFFComponent(effective, workflow.URL, writerBFFURL), effective.Spec.ArtifactStore)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -131,10 +155,6 @@ func (r *CPGIngesterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	summary.Endpoints["bff"] = bff.URL
 	if bff.Ready {
 		summary.Ready++
-	}
-	exposure, err := reconcileUIExposure(ctx, r.Client, r.Scheme, &ingester, ingester.Spec.UI)
-	if err != nil {
-		return ctrl.Result{}, err
 	}
 	workflow, err = reconcilePipelineWorkflow(ctx, r.Client, r.Scheme, effective, template, summary.Endpoints, summary.Desired)
 	if err != nil {
@@ -177,7 +197,16 @@ func (r *CPGIngesterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *CPGIngesterReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	routesAvailable, err := hasRouteAPI(mgr.GetRESTMapper())
+	if err != nil {
+		return err
+	}
+	certificatesAvailable, err := hasExposureAPI(mgr.GetRESTMapper(), certificateGVK)
+	if err != nil {
+		return err
+	}
+	r.exposureOptions = uiExposureOptions{RoutesAvailable: routesAvailable, CertificatesAvailable: certificatesAvailable, SecretReader: mgr.GetAPIReader()}
+	controller := ctrl.NewControllerManagedBy(mgr).
 		For(&appsv1alpha1.CPGIngester{}).
 		Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, object client.Object) []reconcile.Request {
 			return pipelinesForSecuritySecret(ctx, r.Client, object, false)
@@ -188,9 +217,15 @@ func (r *CPGIngesterReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.ConfigMap{}).
 		Owns(&corev1.Service{}).
 		Owns(&appsv1.Deployment{}).
-		Owns(routeObject()).
-		Named("cpgingester").
-		Complete(r)
+		Owns(&networkingv1.Ingress{}).
+		Named("cpgingester")
+	if routesAvailable {
+		controller = controller.Owns(routeObject())
+	}
+	if certificatesAvailable {
+		controller = controller.Owns(certificateObject())
+	}
+	return controller.Complete(r)
 }
 
 func (r *CPGIngesterReconciler) ingestersForWriter(ctx context.Context, writer client.Object) []reconcile.Request {

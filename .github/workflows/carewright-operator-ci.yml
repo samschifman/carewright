@@ -20,7 +20,15 @@ jobs:
         with:
           go-version-file: carewright-operator/go.mod
           cache-dependency-path: carewright-operator/go.sum
+      - name: Gateway authentication transport and status tests
+        run: go test -race ./internal/gatewayauth ./internal/controller -run '^TestGateway' -count=1
       - run: make test
+      - name: A3 bootstrap and acceptance-evidence regression tests
+        run: |
+          python3 -m unittest discover -s ../scripts/tests -p 'test_gateway_evidence.py'
+          python3 -m unittest discover -s ../scripts/tests -p 'test_openshell_bootstrap.py'
+      - name: Kubernetes token authentication against pinned gateway and CLI
+        run: scripts/test-gateway-serviceaccount.sh
 
   lint:
     name: Lint
@@ -54,3 +62,37 @@ jobs:
           chmod +x ./kind
           sudo mv ./kind /usr/local/bin/kind
       - run: make test-e2e
+
+  gateway-a3:
+    name: A3 gateway acceptance (Kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: carewright-operator
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: carewright-operator/go.mod
+          cache-dependency-path: carewright-operator/go.sum
+      - name: Install checksum-verified Kind v0.33.0
+        run: |
+          directory="$(mktemp -d "$RUNNER_TEMP/a3-kind.XXXXXX")"
+          base=https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0
+          curl -fsSL --retry 3 "$base/kind-linux-amd64" -o "$directory/kind-linux-amd64"
+          curl -fsSL --retry 3 "$base/kind-linux-amd64.sha256sum" -o "$directory/kind-linux-amd64.sha256sum"
+          (cd "$directory" && sha256sum --check kind-linux-amd64.sha256sum)
+          mv "$directory/kind-linux-amd64" "$directory/kind"
+          chmod +x "$directory/kind"
+          echo "$directory" >> "$GITHUB_PATH"
+      - name: In-cluster refusal, controller lifecycle and kubelet renewal
+        run: A3_EVIDENCE_DIR="$PWD/test-results/a3-kind" scripts/test-gateway-a3-kind.sh
+      - name: Retain A3 evidence and isolated-cluster diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a3-kind-gateway-authentication
+          path: carewright-operator/test-results/a3-kind/
+          if-no-files-found: warn
+          retention-days: 7

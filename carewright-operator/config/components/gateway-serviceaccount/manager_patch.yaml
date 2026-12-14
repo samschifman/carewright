@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: controller-manager
+spec:
+  template:
+    spec:
+      containers:
+        - name: manager
+          env:
+            - name: OPENSHELL_AUTH_MODE
+              value: serviceaccount
+            - name: OPENSHELL_DEV_INSECURE
+              value: "0"
+            - name: OPENSHELL_GATEWAY_INSECURE
+              value: "false"
+            - name: OPENSHELL_GATEWAY_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: carewright-openshell-connection
+                  key: endpoint
+            - name: OPENSHELL_SERVICE_ACCOUNT_TOKEN_FILE
+              value: /var/run/carewright/openshell-token/token
+            - name: OPENSHELL_GATEWAY_CA_FILE
+              value: /var/run/carewright/openshell-trust/ca.crt
+          volumeMounts:
+            - name: openshell-controller-token
+              mountPath: /var/run/carewright/openshell-token
+              readOnly: true
+            - name: openshell-gateway-trust
+              mountPath: /var/run/carewright/openshell-trust
+              readOnly: true
+      volumes:
+        # Separate from the API-server token. Kubelet renews the whole projection.
+        - name: openshell-controller-token
+          projected:
+            defaultMode: 420
+            sources:
+              - serviceAccountToken:
+                  audience: carewright-openshell-controller
+                  expirationSeconds: 600
+                  path: token
+        - name: openshell-gateway-trust
+          configMap:
+            name: carewright-openshell-gateway-ca
+            items:
+              - key: ca.crt
+                path: ca.crt

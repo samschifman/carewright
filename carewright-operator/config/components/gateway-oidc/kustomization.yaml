@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+# Add this component to a deployment overlay after provisioning a TLS/OIDC
+# gateway. The referenced ConfigMap/Secret must exist in the operator namespace.
+patches:
+  - path: manager_patch.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: .*controller-manager

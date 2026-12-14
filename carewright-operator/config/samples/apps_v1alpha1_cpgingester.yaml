@@ -13,8 +13,8 @@ spec:
     secretRef: {name: carewright-ingester-signing-key}
   sandbox:
     gateway:
-      endpoint: http://openshell.openshell.svc.cluster.local:8080
-      insecure: true
+      endpoint: https://openshell.openshell.svc.cluster.local:8080
+      insecure: false
     workspace: default
   artifactStore:
     managed:

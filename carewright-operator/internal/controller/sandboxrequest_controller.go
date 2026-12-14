@@ -48,6 +48,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	appsv1alpha1 "carewright.io/carewright-operator/api/v1alpha1"
+	"carewright.io/carewright-operator/internal/gatewayauth"
 )
 
 const (
@@ -72,37 +73,6 @@ type OpenShellClientSession struct {
 // OpenShellClientFactory creates SDK clients for the gateway selected by a request.
 type OpenShellClientFactory interface {
 	NewClient(gateway appsv1alpha1.SandboxGatewaySpec) (*OpenShellClientSession, error)
-}
-
-// SDKOpenShellClientFactory creates official OpenShell Go SDK clients.
-type SDKOpenShellClientFactory struct{}
-
-func (SDKOpenShellClientFactory) NewClient(gateway appsv1alpha1.SandboxGatewaySpec) (*OpenShellClientSession, error) {
-	if gateway.Name != "" {
-		return nil, fmt.Errorf("gateway.name %q requires CLI registration and is not supported by the SDK; set gateway.endpoint", gateway.Name)
-	}
-
-	endpoint := gateway.Endpoint
-	insecure := gateway.Insecure
-	if endpoint == "" {
-		endpoint = os.Getenv("OPENSHELL_GATEWAY_ENDPOINT")
-		if !insecure {
-			insecure, _ = strconv.ParseBool(os.Getenv("OPENSHELL_GATEWAY_INSECURE"))
-		}
-	}
-	if endpoint == "" {
-		return nil, errors.New("OpenShell gateway endpoint is required in spec.gateway.endpoint or OPENSHELL_GATEWAY_ENDPOINT")
-	}
-
-	config := openshellv1.Config{Address: endpoint, Auth: openshellv1.NoAuth()}
-	if insecure && !strings.HasPrefix(endpoint, "http://") {
-		config.TLS = &openshelltypes.TLSConfig{Insecure: true}
-	}
-	sdkClient, err := openshellv1.NewClient(config)
-	if err != nil {
-		return nil, fmt.Errorf("create OpenShell SDK client: %w", err)
-	}
-	return &OpenShellClientSession{Client: sdkClient, Close: sdkClient.Close}, nil
 }
 
 // SandboxRequestReconciler reconciles a SandboxRequest object.
@@ -287,7 +257,7 @@ func (r *SandboxRequestReconciler) reconcileDelete(ctx context.Context, request 
 func (r *SandboxRequestReconciler) clientSession(gateway appsv1alpha1.SandboxGatewaySpec) (*OpenShellClientSession, error) {
 	factory := r.ClientFactory
 	if factory == nil {
-		factory = SDKOpenShellClientFactory{}
+		factory = &SDKOpenShellClientFactory{}
 	}
 	return factory.NewClient(gateway)
 }
@@ -1028,6 +998,14 @@ func (r *SandboxRequestReconciler) fail(
 	reason string,
 	cause error,
 ) (ctrl.Result, error) {
+	if authReason, safe := gatewayauth.Failure(cause); safe != nil {
+		reason, cause = authReason, safe
+	}
+	// Never publish an upstream SDK status message: it may contain credentials.
+	var upstream *openshellv1.StatusError
+	if errors.As(cause, &upstream) {
+		cause = fmt.Errorf("OpenShell operation failed (%s)", upstream.Code)
+	}
 	before := request.DeepCopy()
 	request.Status.ObservedGeneration = request.Generation
 	request.Status.Phase = "Error"
@@ -1119,6 +1097,9 @@ func (r *SandboxRequestReconciler) requestsForProviderSecret(ctx context.Context
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *SandboxRequestReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if r.ClientFactory == nil {
+		r.ClientFactory = &SDKOpenShellClientFactory{}
+	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&appsv1alpha1.SandboxRequest{}).
 		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.requestsForPolicy)).

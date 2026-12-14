@@ -2,14 +2,15 @@
 
 The operator deploys the CPG Ingester and Care Plan Writer pipelines on OpenShift. It creates OpenShell sandboxes for backend components, Kubernetes Deployments and Services for the BFFs and UIs, UI Routes, and SonataFlow workflows. The [detailed end-to-end guide](docs/openshift-e2e.md) covers recovery and troubleshooting; this README is a concise walkthrough using the validated development configuration.
 
-Run the commands below from the **CareWright monorepo root**. They target `jrao-carewright`; to use another namespace, copy the [operator overlay](config/overlays/jrao-carewright) and change its namespace, `WATCH_NAMESPACE`, and namespace-qualified service URLs before applying it. Keep this operator-managed path separate from the component `deploy/` scripts in the same namespace. You need `oc` logged in with cluster-admin access, plus `helm`, `jq`, `curl`, `openssl`, a default StorageClass, and OpenShift OVN-Kubernetes. This bootstrap uses development MinIO credentials and an unauthenticated, cluster-internal OpenShell gateway; do not use it for production or real patient data.
+Run the commands below from the **CareWright monorepo root**. They target `jrao-carewright`; to use another namespace, copy the [operator overlay](config/overlays/jrao-carewright) and change its namespace, `WATCH_NAMESPACE`, and namespace-qualified service URLs before applying it. Keep this operator-managed path separate from the component `deploy/` scripts in the same namespace. You need `oc` logged in with cluster-admin access, plus `helm`, `jq`, `curl`, `openssl`, a default StorageClass, and OpenShift OVN-Kubernetes. This bootstrap uses development MinIO credentials and a ServiceAccount-authenticated, TLS-enabled OpenShell gateway with role checks intentionally disabled; it is not production-ready or approved for real patient data.
+
+The controller defaults to renewable projected Kubernetes tokens over verified TLS. See [controller authentication](docs/openshell-controller-auth.md) for the broad authentication-only trust boundary, vendor-image mirror prerequisites, migration guards, external-PKI replacement and remaining environment validation. The gateway 0.1.12 rollout is not yet cluster-validated.
 
 ## 1. Install the prerequisites
 
 Keep your Enmaas API key in a local file **outside the repository**. Pass its absolute path, not the key itself:
 
 ```sh
-OPENSHELL_DEV_INSECURE=1 \
 LLM_ORIGIN=https://api.enmaas.devshift.net \
 LLM_MODEL=gpt-6-sol \
 LLM_API_KEY_FILE=/absolute/path/to/enmaas-api-key \
@@ -49,8 +50,8 @@ metadata:
 spec:
   sandbox:
     gateway:
-      endpoint: http://jrao-carewright-openshell.jrao-carewright.svc.cluster.local:8080
-      insecure: true
+      endpoint: https://jrao-carewright-openshell.jrao-carewright.svc.cluster.local:8080
+      insecure: false
     workspace: default
   artifactStore:
     url: http://minio.jrao-carewright.svc.cluster.local:9000

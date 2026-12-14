@@ -9,8 +9,8 @@ spec:
     localCredentialFiles: true
   sandbox:
     gateway:
-      endpoint: http://jrao-carewright-openshell.jrao-carewright.svc.cluster.local:8080
-      insecure: true
+      endpoint: https://jrao-carewright-openshell.jrao-carewright.svc.cluster.local:8080
+      insecure: false
     workspace: default
   artifactStore:
     url: http://minio.jrao-carewright.svc.cluster.local:9000

@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: controller-manager
+spec:
+  template:
+    spec:
+      containers:
+        - name: manager
+          env:
+            - name: OPENSHELL_AUTH_MODE
+              value: oidc
+            - name: OPENSHELL_DEV_INSECURE
+              value: "0"
+            - name: OPENSHELL_GATEWAY_INSECURE
+              value: "false"
+            - name: OPENSHELL_GATEWAY_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: carewright-openshell-connection
+                  key: endpoint
+            - name: OPENSHELL_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: carewright-openshell-connection
+                  key: issuer
+            - name: OPENSHELL_OIDC_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: carewright-openshell-connection
+                  key: client-id
+            - name: OPENSHELL_OIDC_AUDIENCE
+              valueFrom:
+                configMapKeyRef:
+                  name: carewright-openshell-connection
+                  key: audience
+            - name: OPENSHELL_OIDC_SCOPES
+              valueFrom:
+                configMapKeyRef:
+                  name: carewright-openshell-connection
+                  key: scopes
+                  optional: true
+            - name: OPENSHELL_OIDC_CLIENT_SECRET_FILE
+              value: /var/run/carewright/openshell-client/client-secret
+            - name: OPENSHELL_GATEWAY_CA_FILE
+              value: /var/run/carewright/openshell-trust/ca.crt
+          volumeMounts:
+            - name: openshell-client-secret
+              mountPath: /var/run/carewright/openshell-client
+              readOnly: true
+            - name: openshell-gateway-trust
+              mountPath: /var/run/carewright/openshell-trust
+              readOnly: true
+      volumes:
+        # Whole-volume mount, intentionally no subPath: kubelet must project
+        # updated client-secret bytes for the renewable provider to read.
+        - name: openshell-client-secret
+          secret:
+            secretName: carewright-openshell-controller-auth
+            items:
+              - key: client-secret
+                path: client-secret
+        - name: openshell-gateway-trust
+          configMap:
+            name: carewright-openshell-gateway-ca
+            items:
+              - key: ca.crt
+                path: ca.crt

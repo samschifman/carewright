@@ -33,7 +33,11 @@ data:
           proxy_request_buffering off;
           proxy_buffering off;
           proxy_read_timeout 300s;
-          proxy_pass http://openshell_gateway;
+          proxy_ssl_server_name on;
+          proxy_ssl_name __RELEASE__.__NAMESPACE__.svc.cluster.local;
+          proxy_ssl_verify on;
+          proxy_ssl_trusted_certificate /etc/openshell-trust/ca.crt;
+          proxy_pass https://openshell_gateway;
         }
         location / { return 404; }
       }
@@ -85,12 +89,18 @@ spec:
             - name: config
               mountPath: /etc/openshell-proxy
               readOnly: true
+            - name: gateway-trust
+              mountPath: /etc/openshell-trust
+              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: config
           configMap:
             name: openshell-service-proxy
+        - name: gateway-trust
+          configMap:
+            name: carewright-openshell-gateway-ca
         - name: tmp
           emptyDir: {}
 ---

@@ -11,7 +11,16 @@ UI_ORIGIN=https://writer.example.test tests/security/access-matrix.sh --dry-run
 
 Normal execution prints a Markdown table and sends per-target diagnostics to stderr. Exit 1 means a failed probe; exit 2 means a missing required input or the pending A3 gateway authentication probe. `DRY-RUN` and `MANUAL` are never claims of successful enforcement. Review the target inventory against `docs/security.md` before accepting results. Service DNS, declared private pod ports and published sandbox URLs are discovered; the script fails if one category is empty. `REQUIRED_TARGET_PATTERNS` is a comma-separated set of expressions for required infrastructure categories; adjust names for the environment without omitting a dependency. External ODF/model endpoints must be added with `EXTRA_TARGETS_FILE` (tab-separated target label and HTTP(S) URL) before claiming full coverage. Include their DNS and pod IP forms wherever applicable.
 
-`GATEWAY_CREATE_URL` must name Track A's actual sandbox-creation API. The expected response is HTTP 401/403; a timeout or 404 does not prove gateway authentication. Leave unset only while A3 is pending; the script returns 2. `NAMESPACE_WIDE_ACCEPTED_TARGETS` can name exact comma-separated inventory labels such as `minio/dns` for a previously documented namespace-wide exception. Every such exception must be recorded in the exposure matrix. Cross-namespace exceptions are never admitted. `PUBLIC_SERVICE_ALLOWLIST` may explicitly name operator-reviewed public services as `service:<name>`; otherwise all NodePort/LoadBalancer services fail exposure enumeration.
+Gateway rows require `A3_EVIDENCE_FILE` from the real-cluster
+[A3 acceptance runner](../../carewright-operator/docs/gateway-a3-acceptance.md).
+Reports must match this namespace, environment and candidate commit, contain all
+seven successful rows, and be at most 24 hours old. Missing evidence leaves
+positive and negative rows `PENDING-A3`; invalid evidence fails. `--gateway-only`
+validates and prints only those seven rows without application probe inputs.
+`GATEWAY_CREATE_URL` is no longer accepted as proof: an HTTP 401/403, network
+timeout or 404 does not establish the required gRPC `Unauthenticated` refusal.
+
+`NAMESPACE_WIDE_ACCEPTED_TARGETS` can name exact comma-separated inventory labels such as `minio/dns` for a previously documented namespace-wide exception. Every such exception must be recorded in the exposure matrix. Cross-namespace exceptions are never admitted. `PUBLIC_SERVICE_ALLOWLIST` may explicitly name operator-reviewed public services as `service:<name>`; otherwise all NodePort/LoadBalancer services fail exposure enumeration.
 
 The ingester positive test invokes the launch-link script, keeps the bearer URL and cookies in a private temporary directory, and prints only status codes. Never run with shell tracing or copy the link into release evidence. The manual clinician row requires a real EHR login, consent, correct patient scope, bound approval, and logout. Record its result, the emitted table and the candidate image/runtime versions in `working/planning-nov-2026/track-b-status.md` and the release record. Cluster telemetry sentinel verification is separate.
 

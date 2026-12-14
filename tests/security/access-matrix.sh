@@ -2,6 +2,17 @@
 # Peer-workload boundary evidence. Dry-run never claims a verified boundary.
 set -euo pipefail
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# A3-only mode uses the same evidence validator as the full Track B matrix.
+if [[ ${1:-} == --gateway-only ]]; then
+  shift
+  [[ $# == 0 ]] || exit 2
+  : "${NAMESPACE:?Set NAMESPACE}"
+  : "${ENVIRONMENT:?Set ENVIRONMENT}"
+  : "${A3_EVIDENCE_FILE:?Set A3_EVIDENCE_FILE from the real-cluster acceptance runner}"
+  candidate=${A3_CANDIDATE_SHA:-$(git -C "$script_dir/../.." rev-parse HEAD)}
+  exec python3 "$script_dir/gateway-evidence.py" "$A3_EVIDENCE_FILE" \
+    --namespace "$NAMESPACE" --environment "$ENVIRONMENT" --candidate "$candidate"
+fi
 dry_run=false
 if [[ ${1:-} == --dry-run ]]; then dry_run=true; shift; fi
 [[ $# == 0 ]] || { echo "Usage: $0 [--dry-run]" >&2; exit 2; }
@@ -119,12 +130,17 @@ PYEXTRA
 fi
 blocked_targets "$PROBE_NAMESPACE" 'Other namespace: DNS, pod IP, sandbox endpoints' false
 blocked_targets "$NAMESPACE" 'Unlabelled same-namespace pod' true
-if [[ -n ${GATEWAY_CREATE_URL:-} ]]; then
-  probe "$NAMESPACE" "$GATEWAY_CREATE_URL" POST
-  if [[ $PROBE_EXIT == 0 && ( $PROBE_HTTP == 401 || $PROBE_HTTP == 403 ) ]]; then row 'Gateway creation without credential' PASS "HTTP $PROBE_HTTP"
-  else row 'Gateway creation without credential' FAIL "curl=$PROBE_EXIT HTTP=$PROBE_HTTP (network refusal is insufficient)"; fi
+if [[ -n ${A3_EVIDENCE_FILE:-} ]] && ! $dry_run; then
+  candidate=${A3_CANDIDATE_SHA:-$(git -C "$script_dir/../.." rev-parse HEAD)}
+  if gateway_rows=$(python3 "$script_dir/gateway-evidence.py" "$A3_EVIDENCE_FILE" \
+      --namespace "$NAMESPACE" --environment "$ENVIRONMENT" --candidate "$candidate" --tsv); then
+    while IFS=$'\t' read -r label state observed; do row "$label" "$state" "$observed"; done <<<"$gateway_rows"
+  else
+    row 'A3 gateway authentication acceptance' FAIL 'Report failed validation; HTTP responses and network timeouts cannot substitute'
+  fi
 else
-  row 'Gateway creation without credential' PENDING-A3 'Set GATEWAY_CREATE_URL to the A3 creation API; do not count 404 as authentication'
+  row 'Gateway creation without credential' PENDING-A3 'Run the real-cluster A3 suite and set A3_EVIDENCE_FILE; GATEWAY_CREATE_URL is no longer accepted'
+  row 'Controller authenticated sandbox creation' PENDING-A3 'Requires paired deployed-controller and renewal/cleanup evidence'
 fi
 for origin in "$UI_ORIGIN" "$ingester_origin"; do
   for path in / /health; do

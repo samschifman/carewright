@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	appsv1alpha1 "carewright.io/carewright-operator/api/v1alpha1"
+	"carewright.io/carewright-operator/internal/gatewayauth"
 	openshellv1 "github.com/ai-openshell/sdk-go/openshell/v1"
 	openshelltypes "github.com/ai-openshell/sdk-go/openshell/v1/types"
 	corev1 "k8s.io/api/core/v1"
@@ -183,16 +184,19 @@ func ensureLocalCredentialProfile(ctx context.Context, c openshellv1.ClientInter
 	desired := localCredentialProfileSpec()
 	existing, err := c.Providers().Profiles().Get(ctx, workspace, localCredentialProfile)
 	if err != nil && !openshellv1.IsNotFound(err) {
-		return fmt.Errorf("read local credential file profile")
+		return fmt.Errorf("read local credential file profile: %w", sanitizeGatewayFailure(err))
 	}
 	if existing == nil {
 		result, err := c.Providers().Profiles().Import(ctx, workspace, []openshellv1.ProfileImportItem{{Profile: desired}})
-		if err != nil || result == nil || !result.Imported || len(result.Diagnostics) != 0 {
+		if err != nil {
+			return sanitizeGatewayFailure(err)
+		}
+		if result == nil || !result.Imported || len(result.Diagnostics) != 0 {
 			return fmt.Errorf("import local credential file profile")
 		}
 		existing, err = c.Providers().Profiles().Get(ctx, workspace, localCredentialProfile)
 		if err != nil {
-			return fmt.Errorf("verify imported local credential file profile")
+			return fmt.Errorf("verify imported local credential file profile: %w", sanitizeGatewayFailure(err))
 		}
 	}
 	if existing == nil || !reflect.DeepEqual(existing.Files, desired.Files) || len(existing.Credentials) != 0 || len(existing.Endpoints) != 0 || len(existing.Binaries) != 0 || existing.InferenceCapable || len(existing.Discovery.Credentials) != 0 {
@@ -231,6 +235,9 @@ func registrationUsesSecret(registration appsv1alpha1.SandboxProviderRegistratio
 func sanitizeLocalCredentialError(request *appsv1alpha1.SandboxRequest, err error) error {
 	if err == nil {
 		return nil
+	}
+	if _, safe := gatewayauth.Failure(err); safe != nil {
+		return safe
 	}
 	for _, registration := range request.Spec.ProviderRegistrations {
 		if len(registration.LocalCredentials) != 0 {

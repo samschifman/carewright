@@ -1,0 +1,6 @@
+# The same production manager plus a PHI-free, test-only token digest observer.
+FROM scratch
+COPY manager /manager
+COPY a3-probe /a3-probe
+USER 65532:65532
+ENTRYPOINT ["/manager"]

@@ -28,11 +28,12 @@ type SandboxGatewaySpec struct {
 	// +optional
 	Name string `json:"name,omitempty"`
 
-	// Endpoint is the URL of an OpenShell gateway.
+	// Endpoint, when set, must match the controller administrator-configured gateway URL.
 	// +optional
 	Endpoint string `json:"endpoint,omitempty"`
 
-	// Insecure permits plaintext HTTP or skips certificate verification for HTTPS.
+	// Insecure is accepted only for explicitly configured anonymous HTTP development gateways.
+	// Deprecated: it never disables HTTPS certificate verification.
 	// +optional
 	Insecure bool `json:"insecure,omitempty"`
 }

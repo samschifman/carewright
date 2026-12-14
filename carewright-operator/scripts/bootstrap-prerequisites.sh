@@ -9,7 +9,12 @@ repo_dir="$(cd "$script_dir/.." && pwd)"
 namespace="${CAREWRIGHT_NAMESPACE:-carewright}"
 workspace="${OPENSHELL_WORKSPACE:-default}"
 release="${OPENSHELL_RELEASE:-}"
-openshell_version="${OPENSHELL_VERSION:-0.1.3}"
+openshell_version="${OPENSHELL_VERSION:-0.1.12}"
+gateway_audience="carewright-openshell-controller"
+gateway_issuer=""
+gateway_tls_mode="${OPENSHELL_TLS_MODE:-chart}"
+# shellcheck source=lib/openshell-auth.sh
+source "$script_dir/lib/openshell-auth.sh"
 openshell_port="${OPENSHELL_LOCAL_PORT:-18080}"
 service_proxy_image="${OPENSHELL_SERVICE_PROXY_IMAGE:-registry.access.redhat.com/ubi9/nginx-124:latest}"
 minio_image="${MINIO_IMAGE:-quay.io/jrao/minio@sha256:9c25bac3d44ef57943e1ed9ca808a6c6c04d128a5e38937db6818a16a4aa5473}"
@@ -37,13 +42,13 @@ temporary_dir=""
 
 usage() {
   cat <<'USAGE'
-Usage: OPENSHELL_DEV_INSECURE=1 LLM_API_KEY_FILE=/private/path/key \
+Usage: LLM_API_KEY_FILE=/private/path/key \
        scripts/bootstrap-prerequisites.sh [--namespace NAME]
 
 Bootstraps Agent Sandbox, SonataFlow, MinIO, and OpenShell before the
 carewright operator is installed. Existing compatible resources are reused.
-The explicit OPENSHELL_DEV_INSECURE=1 opt-in enables unauthenticated plaintext
-gateway access within the cluster; do not use it on a shared production cluster.
+Management uses Kubernetes tokens over verified HTTPS. Gateway role checks
+are disabled: valid issuer/audience tokens have broad management access.
 
 Common settings (environment variables):
   CAREWRIGHT_NAMESPACE       Target namespace (default: carewright)
@@ -61,6 +66,11 @@ Common settings (environment variables):
   OPERATOR_MANAGED_SECURITY Default: 1, operator generates application keys.
                              Set to 0 for legacy bootstrap generation.
   OPENSHELL_RELEASE          Gateway name (default: <namespace>-openshell)
+  OPENSHELL_VERSION          Pinned gateway/chart/CLI version (default: 0.1.12)
+  OPENSHELL_TLS_MODE         chart (dev issuance) or external (preissued Secrets)
+  OPENSHELL_ISSUER_CA_FILE   Optional issuer trust bundle (default: kube-root-ca.crt)
+  OPENSHELL_ENABLE_PUBLIC_DISCOVERY  1 to publish ONLY issuer discovery/JWKS metadata
+  OPENSHELL_MIGRATE_GATEWAY  1 to migrate a drained, existing Helm installation
   OPENSHELL_SERVICE_PROXY_IMAGE  Internal sandbox-service proxy image
   OPENSHELL_CLI              Optional matching-version OpenShell CLI path
   AGENT_SANDBOX_MANIFEST     Optional local path or mirrored release manifest
@@ -117,7 +127,7 @@ openshell_health_port=$((openshell_port + 1))
 [[ -z "$sonataflow_source" || "$sonataflow_source" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || die 'Invalid SONATAFLOW_SOURCE'
 [[ "$agent_sandbox_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'AGENT_SANDBOX_VERSION must be a release tag'
 [[ "$openshell_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'OPENSHELL_VERSION must be a release version'
-[[ "${OPENSHELL_DEV_INSECURE:-0}" == 1 ]] || die 'Set OPENSHELL_DEV_INSECURE=1 to acknowledge plaintext unauthenticated development gateway access'
+
 [[ "$llm_origin" =~ ^(https?)://([A-Za-z0-9.-]+)(:([0-9]{1,5}))?/?$ ]] || die 'LLM_ORIGIN must be a URL origin without a path'
 llm_scheme="${BASH_REMATCH[1]}"
 llm_host="${BASH_REMATCH[2]}"
@@ -154,8 +164,8 @@ prepare_cli() {
   archive="openshell-${target}.tar.gz"
   checksums="$temporary_dir/openshell-checksums-sha256.txt"
   log "Downloading OpenShell CLI $openshell_version"
-  curl -fsSL --retry 3 "https://github.com/NVIDIA/OpenShell/releases/download/v${openshell_version}/${archive}" -o "$temporary_dir/$archive"
-  curl -fsSL --retry 3 "https://github.com/NVIDIA/OpenShell/releases/download/v${openshell_version}/openshell-checksums-sha256.txt" -o "$checksums"
+  curl -fsSL --retry 3 "https://github.com/ai-openshell/openshell/releases/download/v${openshell_version}/${archive}" -o "$temporary_dir/$archive"
+  curl -fsSL --retry 3 "https://github.com/ai-openshell/openshell/releases/download/v${openshell_version}/openshell-checksums-sha256.txt" -o "$checksums"
   expected="$(awk -v name="$archive" '$2 == name || $2 == "*" name {print $1; exit}' "$checksums")"
   [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || die "No valid checksum for $archive"
   if command -v sha256sum >/dev/null 2>&1; then
@@ -188,27 +198,10 @@ ensure_namespace() {
   fi
 }
 
-gateway_compatible() {
-  exists statefulset "$release" && exists service "$release" &&
-    exists configmap "${release}-config" && exists serviceaccount "${release}-sandbox" &&
-    exists networkpolicy "${release}-sandbox-ssh" || return 1
-  oc get statefulset "$release" -n "$namespace" -o json | jq -e --arg version "$openshell_version" '
-    .metadata.labels["app.kubernetes.io/version"] == $version and
-    any(.spec.template.spec.containers[]; .name == "openshell-gateway" and (.image | endswith(":" + $version)))
-  ' >/dev/null || return 1
-  oc get configmap "${release}-config" -n "$namespace" -o json | jq -e --arg ns "$namespace" '
-    (.data["gateway.toml"] // "") as $config |
-    ($config | contains("disable_tls            = true")) and
-    ($config | contains("allow_unauthenticated_users = true")) and
-    ($config | contains("namespace                    = " + ($ns | @json)))
-  ' >/dev/null
-}
-
 preflight_openshell_ownership() {
   if helm status "$release" -n "$namespace" >/dev/null 2>&1; then return; fi
   if exists statefulset "$release" || exists service "$release"; then
-    gateway_compatible || die "Existing $release gateway is not a compatible OpenShell $openshell_version development installation; refusing to replace it"
-    log "Will reuse compatible non-Helm gateway $release without adopting it"
+    die "Existing non-Helm $release gateway requires a reviewed manual migration"
   fi
 }
 
@@ -556,43 +549,23 @@ ensure_security_secrets() {
 }
 
 ensure_openshell() {
-  local uid_range group_range run_uid run_gid current_chart
-  uid_range="$(oc get namespace "$namespace" -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.uid-range}')"
-  group_range="$(oc get namespace "$namespace" -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.supplemental-groups}')"
-  run_uid="${uid_range%%/*}"
-  run_gid="${group_range%%/*}"
-  [[ "$run_uid" =~ ^[0-9]+$ ]] || die "Namespace $namespace has no OpenShift UID range"
-  if [[ ! "$run_gid" =~ ^[0-9]+$ ]]; then run_gid="$run_uid"; fi
+  CAREWRIGHT_NAMESPACE="$namespace" OPENSHELL_RELEASE="$release" \
+    OPENSHELL_VERSION="$openshell_version" STORAGE_CLASS="$storage_class" \
+    KUBECTL=oc OPENSHELL_PLATFORM=openshift "$script_dir/bootstrap-openshell.sh"
+  gateway_issuer="$(oc get --raw /.well-known/openid-configuration | jq -er .issuer)"
+  oc -n "$namespace" get configmap carewright-openshell-gateway-ca -o json | jq -er '.data["ca.crt"]' >"$temporary_dir/gateway-ca.crt"
+}
 
-  if helm status "$release" -n "$namespace" >/dev/null 2>&1; then
-    current_chart="$(helm list -n "$namespace" --filter "^${release}$" -o json | jq -r '.[0].chart // empty')"
-    [[ "$current_chart" == *"-$openshell_version" ]] || die "Existing OpenShell Helm release uses $current_chart; upgrade it separately before rerunning"
-    helm get values "$release" -n "$namespace" -o json | jq -e --arg ns "$namespace" --arg release "$release" '
-      .fullnameOverride == $release and .server.sandboxNamespace == $ns and
-      .server.disableTls == true and .server.auth.allowUnauthenticatedUsers == true
-    ' >/dev/null || die 'Existing OpenShell release uses different gateway settings; review it manually'
-    log "Reusing OpenShell Helm release $release ($openshell_version)"
-  elif gateway_compatible; then
-    log "Reusing compatible non-Helm OpenShell gateway $release"
-  else
-    if exists statefulset "$release" || exists service "$release"; then
-      die "Existing $release gateway is incompatible; refusing to replace it"
-    fi
-    log "Installing OpenShell Helm chart $openshell_version"
-    helm upgrade --install "$release" oci://ghcr.io/nvidia/openshell/helm-chart \
-      --version "$openshell_version" --namespace "$namespace" --wait --timeout 10m \
-      --set-string fullnameOverride="$release" \
-      --set-string server.sandboxNamespace="$namespace" \
-      --set-string server.workspaceStorageClass="$storage_class" \
-      --set server.disableTls=true \
-      --set server.auth.allowUnauthenticatedUsers=true \
-      --set server.telemetryEnabled=false \
-      --set securityContext.runAsUser="$run_uid" \
-      --set podSecurityContext.fsGroup="$run_gid"
-  fi
-  oc adm policy add-scc-to-user privileged -z "${release}-sandbox" -n "$namespace" >/dev/null
-  oc rollout status "statefulset/$release" -n "$namespace" --timeout=300s
-  exists service "$release" || die "OpenShell gateway Service $release is missing"
+# Reissue for each CLI call; do not cache a ten-minute token through a long bootstrap.
+gateway_cli() {
+  (umask 077
+    oc -n "$namespace" create token "${release}-bootstrap" --audience="$gateway_audience" --duration=10m >"$temporary_dir/bootstrap-token" || exit 1
+    [[ -s "$temporary_dir/bootstrap-token" ]] || exit 1
+    openshell_cli_credentials "$temporary_dir/cli-config" "https://127.0.0.1:$openshell_port" \
+      "$gateway_issuer" "$temporary_dir/bootstrap-token" "$temporary_dir/gateway-ca.crt" || exit 1
+    XDG_CONFIG_HOME="$temporary_dir/cli-config" OPENSHELL_GATEWAY_INSECURE=false OPENSHELL_NO_BROWSER=1 \
+      "$openshell_cli" --gateway carewright-bootstrap "$@"
+  )
 }
 
 ensure_service_proxy() {
@@ -619,7 +592,7 @@ ensure_service_proxy() {
 
 ensure_profiles() {
   local endpoint health_endpoint catalog profile id host port profile_version profile_list_ok
-  endpoint="http://127.0.0.1:$openshell_port"
+  endpoint="https://127.0.0.1:$openshell_port"
   health_endpoint="http://127.0.0.1:$openshell_health_port"
   oc port-forward -n "$namespace" "statefulset/$release" "$openshell_port:8080" "$openshell_health_port:8081" >"$temporary_dir/port-forward.log" 2>&1 &
   port_forward_pid=$!
@@ -638,7 +611,7 @@ ensure_profiles() {
   catalog="$temporary_dir/profiles.json"
   profile_list_ok=0
   for _ in {1..10}; do
-    if "$openshell_cli" provider profile list --gateway-endpoint "$endpoint" --workspace "$workspace" -o json >"$catalog" 2>"$temporary_dir/profile-list.err"; then
+    if gateway_cli provider profile list --gateway-endpoint "$endpoint" --workspace "$workspace" -o json >"$catalog" 2>"$temporary_dir/profile-list.err"; then
       profile_list_ok=1
       break
     fi
@@ -653,8 +626,8 @@ ensure_profiles() {
         jq -e --arg id "$id" --arg key "$key" 'any(.[]; .id == $id and any(.credentials[]; (.env_vars // []) | index($key) != null))' "$catalog" >/dev/null || die "Existing $id lacks $key"
       done < <(sed -n 's/.*env_vars: \[\(.*\)\]/\1/p' "$profile")
     else
-      "$openshell_cli" provider profile lint --file "$profile" --gateway-endpoint "$endpoint" --workspace "$workspace"
-      "$openshell_cli" provider profile import --file "$profile" --gateway-endpoint "$endpoint" --workspace "$workspace"
+      gateway_cli provider profile lint --file "$profile" --gateway-endpoint "$endpoint" --workspace "$workspace"
+      gateway_cli provider profile import --file "$profile" --gateway-endpoint "$endpoint" --workspace "$workspace"
     fi
   done
   for id in carewright-minio carewright-openai; do
@@ -678,11 +651,11 @@ ensure_profiles() {
           any(.endpoints[]; .host == $host and .port == $port and .credential_signing == "sigv4" and .signing_service == "s3" and .signing_region == "us-east-1"))' "$catalog" >/dev/null; then
           log "Reusing OpenShell profile $id"
         else
-          "$openshell_cli" provider profile export "$id" --gateway-endpoint "$endpoint" --workspace "$workspace" -o json >"$temporary_dir/$id-current.json"
+          gateway_cli provider profile export "$id" --gateway-endpoint "$endpoint" --workspace "$workspace" -o json >"$temporary_dir/$id-current.json"
           profile_version="$(jq -er '.resource_version | select(type == "number" and . > 0)' "$temporary_dir/$id-current.json")" || die "Cannot determine resource version for OpenShell profile $id"
           cp "$profile" "$temporary_dir/$id-update.yaml"
           printf 'resource_version: %s\n' "$profile_version" >>"$temporary_dir/$id-update.yaml"
-          "$openshell_cli" provider profile update "$id" --file "$temporary_dir/$id-update.yaml" --gateway-endpoint "$endpoint" --workspace "$workspace"
+          gateway_cli provider profile update "$id" --file "$temporary_dir/$id-update.yaml" --gateway-endpoint "$endpoint" --workspace "$workspace"
           log "Updated OpenShell profile $id for MinIO SigV4 signing"
         fi
       else
@@ -691,8 +664,8 @@ ensure_profiles() {
         log "Reusing OpenShell profile $id"
       fi
     else
-      "$openshell_cli" provider profile lint --file "$profile" --gateway-endpoint "$endpoint" --workspace "$workspace"
-      "$openshell_cli" provider profile import --file "$profile" --gateway-endpoint "$endpoint" --workspace "$workspace"
+      gateway_cli provider profile lint --file "$profile" --gateway-endpoint "$endpoint" --workspace "$workspace"
+      gateway_cli provider profile import --file "$profile" --gateway-endpoint "$endpoint" --workspace "$workspace"
     fi
   done
 }
@@ -747,9 +720,13 @@ ensure_sonataflow_platform
 ensure_image_pull
 
 log 'Prerequisites are ready. Install carewright-operator next.'
+printf '\nController environment (provided by components/gateway-serviceaccount):\n'
+printf '  OPENSHELL_AUTH_MODE=serviceaccount\n'
+printf '  OPENSHELL_GATEWAY_ENDPOINT=https://%s.%s.svc.cluster.local:8080\n' "$release" "$namespace"
+printf '  See docs/openshell-controller-auth.md for the authenticated controller path.\n'
 printf '\nPipeline CR inputs:\n'
-printf '  spec.sandbox.gateway.endpoint: http://%s.%s.svc.cluster.local:8080\n' "$release" "$namespace"
-printf '  spec.sandbox.gateway.insecure: true\n'
+printf '  spec.sandbox.gateway.endpoint: https://%s.%s.svc.cluster.local:8080\n' "$release" "$namespace"
+printf '  spec.sandbox.gateway.insecure: false\n'
 printf '  sandbox HTTP gateway URL: http://openshell-service-proxy.%s.svc.cluster.local:8080\n' "$namespace"
 printf '  spec.sandbox.workspace: %s\n' "$workspace"
 printf '  spec.artifactStore.url: http://minio.%s.svc.cluster.local:9000\n' "$namespace"

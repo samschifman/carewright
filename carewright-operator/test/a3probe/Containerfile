@@ -1,0 +1,6 @@
+# Test-only images contain a prebuilt, static executable. No registry push.
+FROM scratch
+COPY rootfs/ /
+COPY a3-probe /usr/local/bin/a3-probe
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/a3-probe"]

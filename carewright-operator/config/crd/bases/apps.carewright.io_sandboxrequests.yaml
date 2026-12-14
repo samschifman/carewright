@@ -79,11 +79,13 @@ spec:
                   configured endpoint is used when omitted.
                 properties:
                   endpoint:
-                    description: Endpoint is the URL of an OpenShell gateway.
+                    description: Endpoint, when set, must match the controller administrator-configured
+                      gateway URL.
                     type: string
                   insecure:
-                    description: Insecure permits plaintext HTTP or skips certificate
-                      verification for HTTPS.
+                    description: |-
+                      Insecure is accepted only for explicitly configured anonymous HTTP development gateways.
+                      Deprecated: it never disables HTTPS certificate verification.
                     type: boolean
                   name:
                     description: |-
@@ -388,11 +390,13 @@ spec:
                   was created.
                 properties:
                   endpoint:
-                    description: Endpoint is the URL of an OpenShell gateway.
+                    description: Endpoint, when set, must match the controller administrator-configured
+                      gateway URL.
                     type: string
                   insecure:
-                    description: Insecure permits plaintext HTTP or skips certificate
-                      verification for HTTPS.
+                    description: |-
+                      Insecure is accepted only for explicitly configured anonymous HTTP development gateways.
+                      Deprecated: it never disables HTTPS certificate verification.
                     type: boolean
                   name:
                     description: |-
@@ -411,11 +415,13 @@ spec:
                       description: Gateway is the gateway where the provider was registered.
                       properties:
                         endpoint:
-                          description: Endpoint is the URL of an OpenShell gateway.
+                          description: Endpoint, when set, must match the controller
+                            administrator-configured gateway URL.
                           type: string
                         insecure:
-                          description: Insecure permits plaintext HTTP or skips certificate
-                            verification for HTTPS.
+                          description: |-
+                            Insecure is accepted only for explicitly configured anonymous HTTP development gateways.
+                            Deprecated: it never disables HTTPS certificate verification.
                           type: boolean
                         name:
                           description: |-

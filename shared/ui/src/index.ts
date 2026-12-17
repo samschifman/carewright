@@ -9,7 +9,11 @@ export type { PipelineStep, PipelineStepperProps, StepStatus } from "./component
 
 export { BpmnViewer } from "./components/BpmnViewer";
 export type { BpmnViewerProps } from "./components/BpmnViewer";
+export { TrisotechViewer } from "./components/TrisotechViewer";
+export type { TrisotechNotation, TrisotechViewerProps } from "./components/TrisotechViewer";
 export { mergeExpandedSubprocess } from "./utils/mergeExpandedSubprocess.js";
+export { getViewerConfig, loadViewerConfig, normalizeTrisotechUrl, setViewerConfig } from "./viewerConfig";
+export type { ViewerConfig } from "./viewerConfig";
 
 export { useAdaptivePolling } from "./hooks/useAdaptivePolling";
 export type { UseAdaptivePollingOptions, UseAdaptivePollingResult } from "./hooks/useAdaptivePolling";

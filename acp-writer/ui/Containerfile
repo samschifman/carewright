@@ -25,9 +25,11 @@ COPY --from=build /build/acp-writer/ui/dist /opt/app-root/src
 COPY acp-writer/ui/nginx.conf /opt/app-root/etc/nginx.default.d/app.conf.template
 # UBI nginx runs scripts from /opt/app-root/src/nginx-start/ before starting nginx
 RUN mkdir -p /opt/app-root/src/nginx-start && \
-    printf '#!/bin/bash\nenvsubst "\\$BFF_HOST" < /opt/app-root/etc/nginx.default.d/app.conf.template > /opt/app-root/etc/nginx.default.d/app.conf\n' \
+    printf '#!/bin/bash\nenvsubst "\\$BFF_HOST \\$TRISOTECH_DES_URL" < /opt/app-root/etc/nginx.default.d/app.conf.template > /opt/app-root/etc/nginx.default.d/app.conf\n' \
     > /opt/app-root/src/nginx-start/50-envsubst.sh && \
     chmod +x /opt/app-root/src/nginx-start/50-envsubst.sh
 ENV BFF_HOST=acp-bff:8080
+# Optional Trisotech DES base URL for the BPMN viewer; empty keeps bpmn.io.
+ENV TRISOTECH_DES_URL=""
 EXPOSE 8080
 CMD ["/usr/libexec/s2i/run"]

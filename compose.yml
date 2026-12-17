@@ -227,6 +227,7 @@ services:
         condition: service_healthy
     environment:
       - BFF_HOST=acp-writer:8082
+      - TRISOTECH_DES_URL=${TRISOTECH_DES_URL:-}
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8080/health"]
       interval: 5s
@@ -369,6 +370,8 @@ services:
       dockerfile: cpg-ingester/ui/Containerfile
     ports:
       - "127.0.0.1:3003:8080"
+    environment:
+      - TRISOTECH_DES_URL=${TRISOTECH_DES_URL:-}
     depends_on:
       cpg-ingester-bff:
         condition: service_healthy

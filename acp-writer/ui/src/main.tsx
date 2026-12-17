@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "@cpg-to-acp/ui-shared/dist/index.css";
 import "@patternfly/react-core/dist/styles/base.css";
 import "@patternfly/chatbot/dist/css/main.css";
+import { loadViewerConfig } from "@cpg-to-acp/ui-shared";
 import { App } from "./App";
 
 async function enableMocking() {
@@ -14,7 +15,7 @@ async function enableMocking() {
   await worker.start({ onUnhandledRequest: "bypass" });
 }
 
-enableMocking().then(() => {
+enableMocking().then(loadViewerConfig).then(() => {
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <App />

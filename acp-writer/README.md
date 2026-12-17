@@ -335,6 +335,8 @@ In cluster mode (`openshellMode: true`), acp-writer runs as 5 OpenShell sandboxe
 
 The Kogito decision service (`cpg-decision-svc-decision-service`) runs as a separate Helm deployment.
 
+The UI shows automation BPMN with bpmn.io unless `TRISOTECH_DES_URL` is set, in which case it uses an embedded Trisotech DES viewer. See [BPMN viewer](../deploy/README.md#bpmn-and-dmn-viewer-trisotech-des).
+
 ### SonataFlow workflow
 
 The `acpwriter` SonataFlow workflow orchestrates the pipeline: ScanPatient → ResolveGuidelines → ExecuteDMN → RetrieveRecommendations → ComposePlan → GenerateBundle → ReviewFHIR → WritePlan. The workflow and its props CM (`acpwriter-props.yaml`) are applied automatically by `deploy.sh`.

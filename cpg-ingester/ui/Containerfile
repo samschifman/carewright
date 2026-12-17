@@ -17,9 +17,11 @@ FROM registry.access.redhat.com/ubi9/nginx-124
 COPY --from=build /build/cpg-ingester/ui/dist /opt/app-root/src
 COPY cpg-ingester/ui/nginx.conf /opt/app-root/etc/nginx.default.d/app.conf.template
 RUN mkdir -p /opt/app-root/src/nginx-start && \
-    printf '#!/bin/bash\nenvsubst "\\$BFF_HOST" < /opt/app-root/etc/nginx.default.d/app.conf.template > /opt/app-root/etc/nginx.default.d/app.conf\n' \
+    printf '#!/bin/bash\nenvsubst "\\$BFF_HOST \\$TRISOTECH_DES_URL" < /opt/app-root/etc/nginx.default.d/app.conf.template > /opt/app-root/etc/nginx.default.d/app.conf\n' \
     > /opt/app-root/src/nginx-start/50-envsubst.sh && \
     chmod +x /opt/app-root/src/nginx-start/50-envsubst.sh
 ENV BFF_HOST=cpg-ingester-bff:8080
+# Optional Trisotech DES base URL for the BPMN and DMN viewers; empty keeps bpmn.io/dmn-js.
+ENV TRISOTECH_DES_URL=""
 EXPOSE 8080
 CMD ["/usr/libexec/s2i/run"]

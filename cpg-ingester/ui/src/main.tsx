@@ -5,6 +5,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 
+import { loadViewerConfig } from '@cpg-to-acp/ui-shared';
 import { App } from './App';
 import { loadConfig } from './config';
 
@@ -17,7 +18,7 @@ const queryClient = new QueryClient({
   },
 });
 
-loadConfig().then(() => {
+Promise.all([loadConfig(), loadViewerConfig()]).then(() => {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <QueryClientProvider client={queryClient}>

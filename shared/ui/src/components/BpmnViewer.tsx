@@ -3,6 +3,10 @@ import { Alert } from "@patternfly/react-core";
 import NavigatedViewer from "bpmn-js/lib/NavigatedViewer";
 import { layoutProcess } from "bpmn-auto-layout";
 import { mergeExpandedSubprocess } from "../utils/mergeExpandedSubprocess.js";
+import { getViewerConfig } from "../viewerConfig";
+import { waitForVisibleContainer } from "../utils/visibility";
+import { xmlParseError } from "../utils/xmlParseError";
+import { TrisotechViewer } from "./TrisotechViewer";
 
 import "bpmn-js/dist/assets/diagram-js.css";
 import "bpmn-js/dist/assets/bpmn-js.css";
@@ -25,18 +29,30 @@ export interface BpmnViewerProps {
   title?: string;
 }
 
-function hasDiagramInterchange(xml: string): boolean {
-  const document = new DOMParser().parseFromString(xml, "application/xml");
-  const parserError = document.querySelector("parsererror");
-  if (parserError) {
-    throw new Error(parserError.textContent || "BPMN XML is malformed");
-  }
+function parseXml(xml: string): Document {
+  const error = xmlParseError(xml);
+  if (error) throw new Error(error);
+  return new DOMParser().parseFromString(xml, "application/xml");
+}
 
+function hasDiagramInterchange(xml: string): boolean {
+  const document = parseXml(xml);
   return document.getElementsByTagNameNS(BPMNDI_NAMESPACE, "BPMNDiagram").length > 0;
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Return the XML unchanged if it has BPMN-DI, otherwise auto-layout it. */
+async function withDiagramInterchange(xml: string): Promise<string> {
+  if (hasDiagramInterchange(xml)) return xml;
+  const { xml: laidOutXml, warnings: layoutWarnings } = await layoutProcess(xml);
+  const merged = await mergeExpandedSubprocess(laidOutXml);
+  if (layoutWarnings.length > 0 || merged.warnings.length > 0) {
+    console.warn("BPMN layout warnings:", [...layoutWarnings, ...merged.warnings]);
+  }
+  return merged.xml;
 }
 
 function viewboxForDiagram(xml: string, viewportWidth: number, viewportHeight: number): Viewbox | null {
@@ -100,43 +116,41 @@ function viewboxForDiagram(xml: string, viewportWidth: number, viewportHeight: n
   };
 }
 
-function waitForVisibleContainer(container: HTMLElement): {
-  promise: Promise<boolean>;
-  cancel: () => void;
-} {
-  if (typeof ResizeObserver === "undefined") {
-    return { promise: Promise.resolve(true), cancel: () => undefined };
-  }
-
-  let observer: ResizeObserver | undefined;
-  let interval: number | undefined;
-  let finish: ((visible: boolean) => void) | undefined;
-  const promise = new Promise<boolean>((resolve) => {
-    finish = (visible) => {
-      observer?.disconnect();
-      if (interval !== undefined) window.clearInterval(interval);
-      resolve(visible);
-    };
-
-    const check = () => {
-      const { width, height } = container.getBoundingClientRect();
-      if (width > 0 && height > 0) finish?.(true);
-    };
-
-    observer = new ResizeObserver(check);
-    observer.observe(container);
-    interval = window.setInterval(check, 100);
-    check();
-  });
-
-  return { promise, cancel: () => finish?.(false) };
+function RenderErrorAlert({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <Alert
+      variant="danger"
+      title="BPMN diagram could not be rendered"
+      isInline
+      style={{ marginBottom: 8 }}
+    >
+      {message}
+    </Alert>
+  );
 }
 
 export function BpmnViewer({
   xml,
-  height = 320,
+  height,
   title = "BPMN process diagram",
 }: BpmnViewerProps) {
+  const { trisotechUrl } = getViewerConfig();
+  if (trisotechUrl) {
+    return (
+      <TrisotechViewer
+        notation="bpmn"
+        xml={xml}
+        height={height}
+        title={title}
+        baseUrl={trisotechUrl}
+      />
+    );
+  }
+  return <BpmnJsViewer xml={xml} height={height ?? 320} title={title} />;
+}
+
+function BpmnJsViewer({ xml, height, title }: Required<BpmnViewerProps>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<NavigatedViewer | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
@@ -163,15 +177,7 @@ export function BpmnViewer({
 
     const renderDiagram = async () => {
       try {
-        let xmlWithDiagram = xml;
-        if (!hasDiagramInterchange(xml)) {
-          const { xml: laidOutXml, warnings: layoutWarnings } = await layoutProcess(xml);
-          const merged = await mergeExpandedSubprocess(laidOutXml);
-          xmlWithDiagram = merged.xml;
-          if (layoutWarnings.length > 0 || merged.warnings.length > 0) {
-            console.warn("BPMN layout warnings:", [...layoutWarnings, ...merged.warnings]);
-          }
-        }
+        const xmlWithDiagram = await withDiagramInterchange(xml);
         if (cancelled) return;
 
         const { warnings } = await viewer.importXML(xmlWithDiagram);
@@ -216,20 +222,12 @@ export function BpmnViewer({
 
   return (
     <>
-      {importError && (
-        <Alert
-          variant="danger"
-          title="BPMN diagram could not be rendered"
-          isInline
-          style={{ marginBottom: 8 }}
-        >
-          {importError}
-        </Alert>
-      )}
+      <RenderErrorAlert message={importError} />
       <div
         ref={containerRef}
         role="figure"
         aria-label={title}
+        hidden={importError !== null}
         style={{ width: "100%", height, minHeight: 200, overflow: "hidden" }}
       />
     </>

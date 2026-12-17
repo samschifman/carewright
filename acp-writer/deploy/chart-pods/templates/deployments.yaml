@@ -90,6 +90,13 @@ spec:
             - name: BFF_HOST
               value: {{ $pod.env.bffHost | quote }}
             {{- end }}
+            {{- if $pod.env.trisotechUrl }}
+            {{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$" $pod.env.trisotechUrl) }}
+            {{- fail (printf "pods.%s.env.trisotechUrl must be a plain https URL" $name) }}
+            {{- end }}
+            - name: TRISOTECH_DES_URL
+              value: {{ $pod.env.trisotechUrl | quote }}
+            {{- end }}
             {{- /* AI Transparency (issue #169) */}}
             {{- if hasKey $pod.env "capturePrompts" }}
             - name: ACP_CAPTURE_PROMPTS

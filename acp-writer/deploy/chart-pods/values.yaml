@@ -152,6 +152,9 @@ pods:
     port: 8080
     env:
       bffHost: acp-bff:8080
+      # Trisotech DES base URL (e.g. https://<tenant>.trisotech.com) for the
+      # BPMN viewer; empty keeps the built-in bpmn.io viewer.
+      trisotechUrl: ""
     route: true
     volumes: []
     resources:

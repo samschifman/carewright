@@ -6,6 +6,8 @@ import { DecisionReviewPage } from './DecisionReviewPage';
 
 vi.mock('@cpg-to-acp/ui-shared', () => ({
   BpmnViewer: ({ title }: { title: string }) => <div data-testid="bpmn-viewer">{title}</div>,
+  TrisotechViewer: () => null,
+  getViewerConfig: () => ({ trisotechUrl: null }),
 }));
 
 describe('DecisionReviewPage linked automations', () => {

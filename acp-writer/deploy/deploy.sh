@@ -134,6 +134,7 @@ helm upgrade --install acp "$SCRIPT_DIR/chart-pods" \
     --set pods.fhir-server.tag="$IMAGE_TAG" \
     --set pods.bff.tag="$IMAGE_TAG" \
     --set pods.ui.tag="$IMAGE_TAG" \
+    --set-string pods.ui.env.trisotechUrl="${TRISOTECH_DES_URL:-}" \
     --wait --timeout 120s || { log "ERROR: acp-writer helm install failed"; exit 1; }
 log "  acp-writer installed ($(( SECONDS - helm_start ))s)"
 

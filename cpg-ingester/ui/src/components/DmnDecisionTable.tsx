@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import DmnViewer from 'dmn-js';
 import { Alert } from '@patternfly/react-core';
+import { getViewerConfig, TrisotechViewer } from '@cpg-to-acp/ui-shared';
 
 import 'dmn-js/dist/assets/dmn-js-shared.css';
 import 'dmn-js/dist/assets/dmn-js-decision-table.css';
@@ -12,7 +13,26 @@ interface DmnDecisionTableProps {
   xml: string;
 }
 
+const ERROR_TITLE = 'Decision table could not be rendered';
+
 export function DmnDecisionTable({ xml }: DmnDecisionTableProps) {
+  const { trisotechUrl } = getViewerConfig();
+  if (trisotechUrl) {
+    // DES reads DMN 1.4 natively, so it gets the original XML.
+    return (
+      <TrisotechViewer
+        notation="dmn"
+        xml={xml}
+        baseUrl={trisotechUrl}
+        title="DMN decision model"
+        errorTitle={ERROR_TITLE}
+      />
+    );
+  }
+  return <DmnJsDecisionTable xml={xml} />;
+}
+
+function DmnJsDecisionTable({ xml }: DmnDecisionTableProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<InstanceType<typeof DmnViewer> | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
@@ -50,7 +70,7 @@ export function DmnDecisionTable({ xml }: DmnDecisionTableProps) {
       {importError && (
         <Alert
           variant="danger"
-          title="Decision table could not be rendered"
+          title={ERROR_TITLE}
           isInline
           style={{ marginBottom: 8 }}
         >
@@ -59,6 +79,7 @@ export function DmnDecisionTable({ xml }: DmnDecisionTableProps) {
       )}
       <div
         ref={containerRef}
+        hidden={importError !== null}
         style={{ width: '100%', minHeight: 200, overflow: 'auto' }}
       />
     </>

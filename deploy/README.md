@@ -199,8 +199,26 @@ Non-secret configuration. Template checked in; actual file gitignored.
 | `GIT_REPO` | Git repository for BuildConfigs | |
 | `GIT_BRANCH` | Git branch to build from | `main` |
 | `BUILD_TIMEOUT` | Build timeout in seconds (default 1200 = 20 min) | `1200` |
+| `TRISOTECH_DES_URL` | Optional. Trisotech DES base URL for the BPMN and DMN viewers in the ingester and writer UIs; see [BPMN and DMN viewer](#bpmn-and-dmn-viewer-trisotech-des). Empty keeps bpmn.io/dmn-js | `https://<tenant>.trisotech.com` |
 
 **Important:** All LLM URLs are bare origins/paths. `get_llm()` appends `/v1` automatically. Never include `/v1` in config values (it produces `/v1/v1`, a verified failure).
+
+### BPMN and DMN viewer (Trisotech DES)
+
+By default the ingester and writer UIs render BPMN with the embedded bpmn.io viewer, and the ingester renders DMN decision tables with dmn-js. Set `TRISOTECH_DES_URL` to a Trisotech Digital Enterprise Suite instance to show both in its viewers instead. Each UI's nginx serves the value as `/viewer-config.json` at startup, so published images need no rebuild. The UI POSTs the model XML unchanged as the multipart `model` field inside an embedded frame: BPMN to `<TRISOTECH_DES_URL>/modeler/bpmnviewer/`, DMN to `<TRISOTECH_DES_URL>/modeler/dmnviewer/`. DES lays out models without diagram information on import, and receives DMN 1.4 as-is (no conversion to 1.3 as for dmn-js).
+
+| Deployment path | Where to set it |
+|---|---|
+| `deploy.sh` (Helm) | `TRISOTECH_DES_URL` in `cluster.env` → `pods.ui.env.trisotechUrl`; Helm rejects anything other than a plain `https://` URL |
+| Operator | `spec.ui.extraEnv.TRISOTECH_DES_URL` on the `CPGIngester` and `CarePlanWriter` CRs |
+| Local compose | `TRISOTECH_DES_URL` in the shell or `.env` before `podman compose up`; a local DES may use `http://localhost:<port>` |
+
+Requirements on the DES instance:
+
+- Users sign in to DES themselves; the request carries their DES session, not a Carewright credential.
+- Before posting a model, the UI checks the DES session with a credentialed `GET <DES>/publicapi/login` (DES answers 200 either way; the response carries the user's email only when signed in). If signed out, the viewer shows a **Sign in** link that opens DES in a new tab, then loads the diagram on its own once the session exists. DES must allow the UI origins on `/publicapi` with credentialed CORS. If DES can't be reached, the viewer shows **Waiting for Trisotech Digital Enterprise Server…** and retries every 3 seconds. After about 30 seconds (DES down, untrusted certificate, CORS refused) it stops, posts nothing, and shows **Trisotech Digital Enterprise Server is not responding** with a **Try again** button. If DES answers with an unexpected response, the viewer posts anyway.
+- DES must allow framing by the UI origins (`frame-ancestors`) and issue its session cookie with `SameSite=None; Secure`. Otherwise the browser does not send the session to the frame or the session check.
+- BPMN and DMN XML leave the cluster for the DES instance. Writer BPMN can be patient-specific; configure only an instance approved for the data in the deployment.
 
 ### Secrets
 

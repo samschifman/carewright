@@ -1,0 +1,35 @@
+{
+  "case_id": "atp-iii-nonfasting-200",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "sources": {
+    "dmn": {
+      "path": "cpg-ingester/data/golden/total-cholesterol-classification.dmn",
+      "sha256": "208f42ccced147b89844c0e75a43e3aeb86b5a2b16db49f68f309c9b3e4b5dd6"
+    },
+    "guideline": {
+      "path": "cpg-ingester/data/atp-iii-cholesterol-cpg.md",
+      "sha256": "911864237641cb3bbf8abf2a0bf17a1830b7677fe320e6d2f8002865ee8d6999"
+    },
+    "ips": {
+      "path": "ips.json",
+      "sha256": "5534fb304c014a15f05c4ecac7261a01689922c9deea94ba92528779219ae336",
+      "local": true
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "sha256": "93ae3ddd2b56da715f5b00cd1152419a4c9c7ec566e9931f67622ce939f7a8e9",
+      "local": true
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "sha256": "849e1e607c7e26c38abc16cd3da687367f272c76bac97c74fafd558fa5d53386",
+      "local": true
+    },
+    "sample": {
+      "path": "sample.json",
+      "sha256": "0264e2949048ad5bbc23649d37020b4ba8d8270370259b2923e3138146ffb40e",
+      "local": true
+    }
+  }
+}

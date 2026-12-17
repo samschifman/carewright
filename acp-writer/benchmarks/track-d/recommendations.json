@@ -1,0 +1,22 @@
+{
+  "contract_version": "1.1",
+  "source_cpg": "atp-iii",
+  "recommendations": [
+    {
+      "id": "atp-iii-nonfasting-followup",
+      "source_cpg": "atp-iii",
+      "section": "Risk Assessment: First Step in Risk Management",
+      "title": "Follow-up lipid profile after qualifying nonfasting result",
+      "content": "For a nonfasting test, only total and HDL cholesterol are usable. If total cholesterol is at least 200 mg/dL or HDL is below 40 mg/dL, obtain a follow-up fasting lipoprotein profile including total cholesterol, LDL, HDL and triglycerides.",
+      "recommendation_type": "diagnostic"
+    },
+    {
+      "id": "atp-iii-risk-assessment",
+      "source_cpg": "atp-iii",
+      "section": "Risk Assessment: First Step in Risk Management",
+      "title": "Assess absolute risk before choosing LDL-lowering therapy",
+      "content": "Use LDL measurement and accompanying risk determinants to establish absolute CHD risk before selecting LDL-lowering therapy.",
+      "recommendation_type": "diagnostic"
+    }
+  ]
+}

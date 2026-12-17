@@ -231,6 +231,16 @@ func pipelinesForSecuritySecret(ctx context.Context, c client.Client, object cli
 	}
 	result := []reconcile.Request{}
 	for _, owner := range owners {
+		if exposure := pipelineUIExposure(owner); exposure != nil {
+			name := exposure.TLSSecretName
+			if exposure.Certificate != nil {
+				name = uiCertificateName(owner)
+			}
+			if name != "" && name == object.GetName() {
+				result = append(result, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(owner)})
+				continue
+			}
+		}
 		options := pipelineSecurityOptions(owner)
 		if options == nil || (!options.ManagedSecrets && !options.LocalCredentialFiles) {
 			continue

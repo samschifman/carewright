@@ -118,6 +118,11 @@ type DecisionServiceComponentSpec struct {
 
 // CarePlanWriterSpec defines the desired state of CarePlanWriter.
 type CarePlanWriterSpec struct {
+	// Exposure configures browser-facing UI exposure. Auto preserves OpenShift
+	// Routes when available and uses HTTPS Ingress on other Kubernetes clusters.
+	// +optional
+	Exposure *UIExposureSpec `json:"exposure,omitempty"`
+
 	// Security configures generated application secrets and experimental local files.
 	// Application-key generation defaults to enabled; local credential files require explicit opt-in.
 	// +kubebuilder:default={}

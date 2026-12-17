@@ -40,6 +40,77 @@ type PipelineSandboxSpec struct {
 	ApprovalMode string `json:"approvalMode,omitempty"`
 }
 
+// UIExposureSpec selects the browser-facing endpoint for a pipeline UI.
+// +kubebuilder:validation:XValidation:rule="self.mode != 'ingress' || ((has(self.host) || has(self.baseDomain)) && (has(self.tlsSecretName) || has(self.certificate)))",message="ingress exposure requires host or baseDomain, and tlsSecretName or certificate"
+// +kubebuilder:validation:XValidation:rule="!(has(self.tlsSecretName) && has(self.certificate))",message="tlsSecretName and certificate are mutually exclusive"
+// +kubebuilder:validation:XValidation:rule="self.mode != 'route' || (!has(self.ingressClassName) && !has(self.tlsSecretName) && !has(self.certificate) && !has(self.baseDomain))",message="baseDomain, ingressClassName, tlsSecretName and certificate apply only to ingress exposure"
+type UIExposureSpec struct {
+	// Mode selects route, ingress, or auto (Route when its API is available,
+	// otherwise Ingress). Existing OpenShift resources keep Route exposure.
+	// +kubebuilder:default=auto
+	// +kubebuilder:validation:Enum=auto;route;ingress
+	// +optional
+	Mode string `json:"mode,omitempty"`
+
+	// Host is a DNS hostname, without scheme, port or path. Overrides BaseDomain
+	// generation. Route may allocate a hostname when this is omitted.
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	Host string `json:"host,omitempty"`
+
+	// BaseDomain generates a stable pipeline/namespace-specific hostname when
+	// Host is omitted. DNS for this domain must already reach the Ingress controller.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	BaseDomain string `json:"baseDomain,omitempty"`
+
+	// Certificate requests cert-manager issuance into an operator-named TLS
+	// Secret. Mutually exclusive with an existing TLSSecretName.
+	// +optional
+	Certificate *UIExposureCertificateSpec `json:"certificate,omitempty"`
+
+	// IngressClassName selects an installed Ingress controller's class.
+	// Omit to use the cluster's default IngressClass.
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	IngressClassName string `json:"ingressClassName,omitempty"`
+
+	// TLSSecretName names an existing namespace-local kubernetes.io/tls Secret.
+	// Required for Ingress unless Certificate is configured; never overwritten.
+	// Route retains router-managed edge TLS.
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	TLSSecretName string `json:"tlsSecretName,omitempty"`
+
+	// Annotations supplies controller-specific exposure settings, such as an
+	// Ingress controller's HTTP-to-HTTPS redirect configuration.
+	// +optional
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
+// UIExposureCertificateSpec requests a cert-manager Certificate, not a private key.
+type UIExposureCertificateSpec struct {
+	// IssuerRef selects a preconfigured built-in cert-manager issuer. Namespace-
+	// local Issuers must be in the pipeline namespace. No issuer is created.
+	IssuerRef UICertificateIssuerReference `json:"issuerRef"`
+}
+
+// UICertificateIssuerReference identifies the issuer trusted for a UI certificate.
+type UICertificateIssuerReference struct {
+	// Name is the Issuer/ClusterIssuer resource name.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Name string `json:"name"`
+
+	// Kind selects a namespace-local Issuer or cluster-scoped ClusterIssuer.
+	// +kubebuilder:default=Issuer
+	// +kubebuilder:validation:Enum=Issuer;ClusterIssuer
+	// +optional
+	Kind string `json:"kind,omitempty"`
+}
+
 // ComponentSpec describes the runtime shared by every pipeline component.
 type ComponentSpec struct {
 	// Image is the complete container image reference, including its registry and tag or digest.

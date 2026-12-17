@@ -1,0 +1,134 @@
+{
+  "documents": [
+    {
+      "name": "nice-ng203-ckd",
+      "publisher": "NICE (NG203: Chronic kidney disease, acquired 2026-10-28)",
+      "source_url": "https://www.nice.org.uk/guidance/ng203/resources/chronic-kidney-disease-assessment-and-management-pdf-66143713055173",
+      "archetype_tag": "mixed",
+      "license_note": "NICE copyright; subject to NICE notice of rights and third-party notices. Runtime acquisition only; no PDF committed.",
+      "sha256": "1bf71d82cf87734194294954bd9118328c5e13e901de76da3890486a20a644e8"
+    },
+    {
+      "name": "nice-ng136-hypertension",
+      "publisher": "NICE",
+      "source_url": "https://www.nice.org.uk/guidance/ng136/resources/hypertension-in-adults-diagnosis-and-management-pdf-66141722710213",
+      "archetype_tag": "mixed",
+      "license_note": "NICE copyright; subject to NICE notice of rights and third-party notices. Runtime acquisition only; no PDF committed.",
+      "sha256": "2ec648cdf8a80c63b67720ce24727ebe21bdc604b318b02c390687595f303361"
+    },
+    {
+      "name": "va-dod-low-back-pain-2022-provider-summary",
+      "publisher": "VA / DoD",
+      "source_url": "https://www.healthquality.va.gov/HEALTHQUALITY/guidelines/Pain/lbp/VADODLBPCPGProviderSummaryFinal508.pdf",
+      "archetype_tag": "table-heavy",
+      "license_note": "VA/DoD guideline; retain publisher notices and any third-party material rights. Runtime acquisition only; no PDF committed.",
+      "sha256": "a137ab99e672e07fecbb2cd5043bbb6b27c1fa06d2ef1774b6875b79803200b5"
+    },
+    {
+      "name": "va-dod-diabetes-2023",
+      "publisher": "VA / DoD (Management of Type 2 Diabetes Mellitus, version 6.0, 2023)",
+      "source_url": "https://www.healthquality.va.gov/HEALTHQUALITY/guidelines/CD/diabetes/VADOD-Diabetes-CPG_Final_508.pdf",
+      "archetype_tag": "mixed",
+      "license_note": "VA/DoD guideline; retain publisher notices and any third-party material rights. Runtime acquisition only; no PDF committed.",
+      "sha256": "cc5f24ac1b38560d00a2e85e5361d4f741ea2b7be9f7df354c6104b385836a5d"
+    },
+    {
+      "name": "nice-ng238-cardiovascular",
+      "publisher": "NICE",
+      "source_url": "https://www.nice.org.uk/guidance/ng238/resources/cardiovascular-disease-risk-assessment-and-reduction-including-lipid-modification-pdf-66143902851781",
+      "archetype_tag": "mixed",
+      "license_note": "NICE copyright; subject to NICE notice of rights and third-party notices. Runtime acquisition only; no PDF committed.",
+      "sha256": "e431b0e0e93b973ecfaaeafc3a1e60d0227ee1d59c15b304cd81a63f2e2b4e50"
+    }
+  ],
+  "case_derivations": [
+    {
+      "case_id": "nice-ng238-s01",
+      "source_document_sha256": "e431b0e0e93b973ecfaaeafc3a1e60d0227ee1d59c15b304cd81a63f2e2b4e50",
+      "transformation_sha256": "e28811363d51d5a0f2f22d28128d8f84998563f68f7138c62b3bd24d77f7a871",
+      "source_cpg": "nice-ng238-2023"
+    },
+    {
+      "case_id": "nice-ng238-s02",
+      "source_document_sha256": "e431b0e0e93b973ecfaaeafc3a1e60d0227ee1d59c15b304cd81a63f2e2b4e50",
+      "transformation_sha256": "4808a798b3366f2ca446f8b8ca63806607bcfea637aeb9f2c589409c86ba5318",
+      "source_cpg": "nice-ng238-2023"
+    },
+    {
+      "case_id": "nice-ng238-s03",
+      "source_document_sha256": "e431b0e0e93b973ecfaaeafc3a1e60d0227ee1d59c15b304cd81a63f2e2b4e50",
+      "transformation_sha256": "1d0780469c246a1ec485c535fc72a862ba4ad3f41cb445c8080241b83fa5a960",
+      "source_cpg": "nice-ng238-2023"
+    },
+    {
+      "case_id": "real-ng136-01",
+      "source_document_sha256": "2ec648cdf8a80c63b67720ce24727ebe21bdc604b318b02c390687595f303361",
+      "transformation_sha256": "262c84026f70e26a1bc1689c2eb5a079b1175ca0d923aed9b6e8151b2349f57a",
+      "source_cpg": "nice-ng136-hypertension-2026-02-26"
+    },
+    {
+      "case_id": "real-ng136-02",
+      "source_document_sha256": "2ec648cdf8a80c63b67720ce24727ebe21bdc604b318b02c390687595f303361",
+      "transformation_sha256": "795f38af4d3b8aeb7244119d745642f55e46c72e8c04fd87e0a935a4de65e76d",
+      "source_cpg": "nice-ng136-hypertension-2026-02-26"
+    },
+    {
+      "case_id": "real-ng136-03",
+      "source_document_sha256": "2ec648cdf8a80c63b67720ce24727ebe21bdc604b318b02c390687595f303361",
+      "transformation_sha256": "e01aa0a60e88975d3009b37543e0709ad44608657b083a3df176ad92638b7dbd",
+      "source_cpg": "nice-ng136-hypertension-2026-02-26"
+    },
+    {
+      "case_id": "real-vadod-lbp-01",
+      "source_document_sha256": "a137ab99e672e07fecbb2cd5043bbb6b27c1fa06d2ef1774b6875b79803200b5",
+      "transformation_sha256": "1c05010032f898de7f51d56a2a1be7ac6865efeda8c5532103eb876210b32090",
+      "source_cpg": "va-dod-low-back-pain-2022-provider-summary"
+    },
+    {
+      "case_id": "real-vadod-lbp-02",
+      "source_document_sha256": "a137ab99e672e07fecbb2cd5043bbb6b27c1fa06d2ef1774b6875b79803200b5",
+      "transformation_sha256": "6f618e6cfceeee60eac5da63a9e77bb174da95ddb967b6bbdca3c057b5e144e2",
+      "source_cpg": "va-dod-low-back-pain-2022-provider-summary"
+    },
+    {
+      "case_id": "v09-control-nice01",
+      "source_document_sha256": "1bf71d82cf87734194294954bd9118328c5e13e901de76da3890486a20a644e8",
+      "transformation_sha256": "af1995ed5eebd8e0c3f48d87e9c0a77d0e3ccc61fd1840110f7f79d2f86554c1",
+      "source_cpg": "nice-ng203-ckd"
+    },
+    {
+      "case_id": "v09-control-nice02",
+      "source_document_sha256": "1bf71d82cf87734194294954bd9118328c5e13e901de76da3890486a20a644e8",
+      "transformation_sha256": "5084cf41fb4b275725ad34858a391b8a40cd2bfd6f5471fce4a2b86c4f836171",
+      "source_cpg": "nice-ng203-ckd"
+    },
+    {
+      "case_id": "v09-control-nice03",
+      "source_document_sha256": "1bf71d82cf87734194294954bd9118328c5e13e901de76da3890486a20a644e8",
+      "transformation_sha256": "5d0b2c2e5116f8e94d96915ef3443bd8eb00ecd3da5e5398bfe932371c16efb1",
+      "source_cpg": "nice-ng203-ckd"
+    },
+    {
+      "case_id": "v09-control-va01",
+      "source_document_sha256": "cc5f24ac1b38560d00a2e85e5361d4f741ea2b7be9f7df354c6104b385836a5d",
+      "transformation_sha256": "fa385205aaa4af8f82f5bbf1832dba2375a93b1d92140cbc900d2f1261c2a069",
+      "source_cpg": "va-dod-diabetes-2023"
+    },
+    {
+      "case_id": "v09-control-va02",
+      "source_document_sha256": "cc5f24ac1b38560d00a2e85e5361d4f741ea2b7be9f7df354c6104b385836a5d",
+      "transformation_sha256": "f5736c5e8c6191befae34d468c1bfc540a7549ff958f2b390ba1bde046706134",
+      "source_cpg": "va-dod-diabetes-2023"
+    },
+    {
+      "case_id": "v09-control-va03",
+      "source_document_sha256": "cc5f24ac1b38560d00a2e85e5361d4f741ea2b7be9f7df354c6104b385836a5d",
+      "transformation_sha256": "8dc3a028ab25d69a602644d9469219a86cf7844d83a0db598f809dab742ad59a",
+      "source_cpg": "va-dod-diabetes-2023"
+    }
+  ],
+  "derivation": "Bounded unchanged production Docling Markdown spans with curated assigned items and governing context. Not a whole-document discovery or section-selector benchmark.",
+  "document_identity": "Pinned historical bytes, not a claim that the guideline is the current clinical edition.",
+  "parser_reference_revision": "8c91df0cb1c318865ca449737de2278fd8955ad7",
+  "parser_revision_note": "Reference code revision used for v0.9 additions. Inherited controls retain their original per-case transformation hashes; see the frozen evidence for exact prior derivations."
+}

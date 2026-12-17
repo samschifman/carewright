@@ -62,3 +62,39 @@ cpgs:
     archetype_tag: single-column
     license_note: "U.S. federal government work (NIH/NHLBI); public domain (17 USC 105)."
     sha256: TBD
+
+  # Reviewed recommendation-extraction corpus v0.10.0 (runtime documents only).
+  - name: "nice-ng203-ckd"
+    publisher: "NICE (NG203: Chronic kidney disease, acquired 2026-10-28)"
+    source_url: "https://www.nice.org.uk/guidance/ng203/resources/chronic-kidney-disease-assessment-and-management-pdf-66143713055173"
+    archetype_tag: "mixed"
+    license_note: "NICE copyright; subject to NICE notice of rights and third-party notices. Runtime acquisition only; no PDF committed."
+    sha256: "1bf71d82cf87734194294954bd9118328c5e13e901de76da3890486a20a644e8"
+
+  - name: "nice-ng136-hypertension"
+    publisher: "NICE"
+    source_url: "https://www.nice.org.uk/guidance/ng136/resources/hypertension-in-adults-diagnosis-and-management-pdf-66141722710213"
+    archetype_tag: "mixed"
+    license_note: "NICE copyright; subject to NICE notice of rights and third-party notices. Runtime acquisition only; no PDF committed."
+    sha256: "2ec648cdf8a80c63b67720ce24727ebe21bdc604b318b02c390687595f303361"
+
+  - name: "va-dod-low-back-pain-2022-provider-summary"
+    publisher: "VA / DoD"
+    source_url: "https://www.healthquality.va.gov/HEALTHQUALITY/guidelines/Pain/lbp/VADODLBPCPGProviderSummaryFinal508.pdf"
+    archetype_tag: "table-heavy"
+    license_note: "VA/DoD guideline; retain publisher notices and any third-party material rights. Runtime acquisition only; no PDF committed."
+    sha256: "a137ab99e672e07fecbb2cd5043bbb6b27c1fa06d2ef1774b6875b79803200b5"
+
+  - name: "va-dod-diabetes-2023"
+    publisher: "VA / DoD (Management of Type 2 Diabetes Mellitus, version 6.0, 2023)"
+    source_url: "https://www.healthquality.va.gov/HEALTHQUALITY/guidelines/CD/diabetes/VADOD-Diabetes-CPG_Final_508.pdf"
+    archetype_tag: "mixed"
+    license_note: "VA/DoD guideline; retain publisher notices and any third-party material rights. Runtime acquisition only; no PDF committed."
+    sha256: "cc5f24ac1b38560d00a2e85e5361d4f741ea2b7be9f7df354c6104b385836a5d"
+
+  - name: "nice-ng238-cardiovascular"
+    publisher: "NICE"
+    source_url: "https://www.nice.org.uk/guidance/ng238/resources/cardiovascular-disease-risk-assessment-and-reduction-including-lipid-modification-pdf-66143902851781"
+    archetype_tag: "mixed"
+    license_note: "NICE copyright; subject to NICE notice of rights and third-party notices. Runtime acquisition only; no PDF committed."
+    sha256: "e431b0e0e93b973ecfaaeafc3a1e60d0227ee1d59c15b304cd81a63f2e2b4e50"

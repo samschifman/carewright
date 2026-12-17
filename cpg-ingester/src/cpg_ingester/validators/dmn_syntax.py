@@ -51,9 +51,6 @@ _FORBIDDEN_XML_CONTROLS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _CDATA = re.compile(r"<!\[CDATA\[(.*?)\]\]>", re.DOTALL)
 _ENTITY_IN_CDATA = re.compile(r"&(?:lt|gt|amp);")
 _CONTAINS = re.compile(rf"contains\s*\(\s*\?\s*,\s*{_QUOTED_STRING}\s*\)")
-_COMBINED_COMPARISONS = re.compile(
-    rf"^{_COMPARISON}(?:\s+(?:and|or)\s+{_COMPARISON})+$"
-)
 _BARE_STRING = re.compile(r"^[A-Za-z][A-Za-z0-9 _/\-]*$")
 _DMN_STRING_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"')
 _FEEL_REFERENCE_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -309,7 +306,7 @@ def _valid_unary_test(value: str) -> bool:
 
     if re.fullmatch(r"not\s*\(.*\)", value, re.DOTALL):
         return _valid_boolean_function_expression(value)
-    return bool(_COMBINED_COMPARISONS.fullmatch(value) or _valid_boolean_function_expression(value))
+    return _valid_boolean_function_expression(value)
 
 
 def check_feel_entries(root: etree._Element) -> tuple[list[str], list[str]]:

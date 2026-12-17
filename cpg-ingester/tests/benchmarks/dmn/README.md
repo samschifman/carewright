@@ -139,3 +139,26 @@ decisions by the number of golden decisions plus extra generated decisions.
   benchmark measures exactly what ships and cannot silently drift from it.
 - The unit tests for this harness live at `cpg-ingester/tests/test_dmn_bench_*.py`
   and run offline (no LLM, no network) as part of the normal test suite.
+
+### Interpreting representative execution
+
+Use the creator suite with a corpus containing source-pinned decision
+definitions, golden DMNs and representative inputs. With the Track D corpus
+configured, `--suite creator --corpus atp_iii` starts from manifest-supplied
+decisions. Measure production identification and extraction coverage in
+a separate source-to-artifact run. Replay immutable emitted DMNs on the pinned
+decision-service build before accepting a candidate. Record the candidate
+digest, engine identity, case ID, inputs, expectations, HTTP status, engine
+messages, raw outputs and normalized outputs.
+
+Score a scalar response under the expected decision name as the explicitly
+declared output only for a single-output decision. Preserve the raw response.
+An HTTP 422 evaluation error after compilation fails that execution. Keep
+compile status, execution status and golden match separate. Report unreachable
+or skipped execution separately and require completed, passing required cases
+before claiming acceptance. Keep assumption-only cases outside the verified
+golden denominator. Track D excludes fractional cholesterol values between
+239 and 240 mg/dL and the HDL gap from 40 to below 60 mg/dL pending source
+review. Preserve historical reports and identify any corrected
+rescore with its scorer revision. Keep a hand-repaired diagnostic copy separate
+from the emitted candidate.

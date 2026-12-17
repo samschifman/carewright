@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 import yaml
 
 # The DMN benchmark is a non-package folder under tests/benchmarks/dmn (mirrors
@@ -121,11 +122,62 @@ class TestCreatorAggregate:
         }
         outputs = {"Treatment Recommendation": {"Action": "Start medication"}}
         with patch("creator_eval.compile_check",
-                   return_value=cc.CompileResult(status="COMPILE_OK", outputs=outputs)):
+                   return_value=cc.CompileResult(status="COMPILE_OK", http_status=200, outputs=outputs)):
             _score_execution(result, decision, run_compile=True)
         assert result.execution_match_rate == 0.5
         assert result.execution_results[0]["match"] is True
         assert result.execution_results[1]["match"] is False
+
+    def test_scalar_result_and_evaluation_error_are_distinct(self):
+        result = CreatorResult(decision="HDL", final_dmn="<xml/>", compile_status="COMPILE_OK")
+        decision = {
+            "name": "HDL",
+            "outputs": [{"name": "Category"}],
+            "representative_inputs": [
+                {"case_id": "low", "expect": {"Category": "Low"}},
+                {"case_id": "error", "expect": {"Category": "Low"}},
+            ],
+        }
+        responses = [
+            cc.CompileResult(status="COMPILE_OK", http_status=200, outputs={"HDL": "Low"}),
+            cc.CompileResult(
+                status="COMPILE_OK", http_status=422, detail="evaluation failure",
+                messages=[{"severity": "ERROR", "text": "invalid unary test"}],
+            ),
+        ]
+        with patch("creator_eval.compile_check", side_effect=responses):
+            _score_execution(result, decision, run_compile=True)
+        success, failure = result.execution_results
+        assert success["outputs"] == {"Category": "Low"}
+        assert success["raw_outputs"] == {"HDL": "Low"}
+        assert success["execution_status"] == "EXECUTION_OK"
+        assert success["http_status"] == 200
+        assert success["match"]
+        assert failure["execution_status"] == "EXECUTION_FAIL"
+        assert failure["status"] == "COMPILE_OK"
+        assert failure["http_status"] == 422
+        assert failure["messages"] == [{"severity": "ERROR", "text": "invalid unary test"}]
+        assert not failure["match"]
+        assert result.execution_match_rate == 0.5
+
+    @pytest.mark.parametrize(("outputs", "declared"), [
+        ({"Other Decision": "Low"}, [{"name": "Category"}]),
+        ({"HDL": "Low"}, [{"name": "Category"}, {"name": "Flag"}]),
+        ({"HDL": "Low"}, []),
+    ])
+    def test_scalar_normalization_requires_expected_decision_and_one_output(self, outputs, declared):
+        result = CreatorResult(decision="HDL", final_dmn="<xml/>", compile_status="COMPILE_OK")
+        decision = {
+            "name": "HDL",
+            "outputs": declared,
+            "representative_inputs": [{"expect": {"Category": "Low"}}],
+        }
+        with patch("creator_eval.compile_check", return_value=cc.CompileResult(
+                status="COMPILE_OK", http_status=200, outputs=outputs)):
+            _score_execution(result, decision, run_compile=True)
+        row, = result.execution_results
+        assert row["outputs"] == row["raw_outputs"] == outputs
+        assert not row["match"]
 
     def test_assumption_representative_input_is_not_scored(self):
         result = CreatorResult(
@@ -141,7 +193,7 @@ class TestCreatorAggregate:
             ],
         }
         with patch("creator_eval.compile_check", return_value=cc.CompileResult(
-                status="COMPILE_OK", outputs={"Action": "Observed"})):
+                status="COMPILE_OK", http_status=200, outputs={"Action": "Observed"})):
             _score_execution(result, decision, run_compile=True)
         assert result.execution_match_rate == 1.0
 

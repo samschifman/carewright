@@ -1,0 +1,55 @@
+corpora:
+  atp_iii:
+    source_cpg: data/atp-iii-cholesterol-cpg.md
+    decisions:
+      - id: total-cholesterol-classification
+        name: Total Cholesterol Classification
+        golden: data/golden/total-cholesterol-classification.dmn
+        source_section:
+          heading: "Risk Assessment: First Step in Risk Management"
+          markdown_lines: "229-232"
+        hit_policy: UNIQUE
+        inputs: [{name: Total Cholesterol, type: number, description: "Total cholesterol in mg/dL"}]
+        outputs: [{name: Category, type: string}]
+        representative_inputs:
+          - case_id: atp-iii-total-cholesterol-classification-199
+            source_line: 230
+            inputs: {Total Cholesterol: 199}
+            expect: {Category: "Desirable"}
+            rationale: 199 is below the 200 cutoff.
+          - case_id: atp-iii-total-cholesterol-classification-200
+            source_line: 231
+            inputs: {Total Cholesterol: 200}
+            expect: {Category: "Borderline high"}
+            rationale: 200 is the inclusive lower endpoint.
+          - case_id: atp-iii-total-cholesterol-classification-239
+            source_line: 231
+            inputs: {Total Cholesterol: 239}
+            expect: {Category: "Borderline high"}
+            rationale: 239 is the last integer in the stated band.
+          - case_id: atp-iii-total-cholesterol-classification-240
+            source_line: 232
+            inputs: {Total Cholesterol: 240}
+            expect: {Category: "High"}
+            rationale: 240 meets the inclusive high cutoff.
+      - id: hdl-cholesterol-classification
+        name: HDL Cholesterol Classification
+        golden: data/golden/hdl-cholesterol-classification.dmn
+        source_section:
+          heading: "Risk Assessment: First Step in Risk Management"
+          markdown_lines: "233-235"
+        hit_policy: UNIQUE
+        inputs: [{name: HDL Cholesterol, type: number, description: "HDL cholesterol in mg/dL"}]
+        outputs: [{name: Category, type: string}]
+        assumption_rules: [rule_2]
+        representative_inputs:
+          - case_id: atp-iii-hdl-cholesterol-classification-39
+            source_line: 234
+            inputs: {HDL Cholesterol: 39}
+            expect: {Category: "Low"}
+            rationale: 39 is below the 40 cutoff.
+          - case_id: atp-iii-hdl-cholesterol-classification-60
+            source_line: 235
+            inputs: {HDL Cholesterol: 60}
+            expect: {Category: "High"}
+            rationale: 60 meets the inclusive high cutoff.

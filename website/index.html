@@ -693,7 +693,6 @@
       <a class="doc" href="https://github.com/samschifman/carewright/blob/main/docs/clinical-data-qa.md"><span class="doc-t">Clinical Data Question Answering</span><span class="arrow">→</span><span class="doc-d">Extracting DMN inputs from FHIR IPS bundles: layered resolution, temporal primitives, benchmarking.</span></a>
       <a class="doc" href="https://github.com/samschifman/carewright/blob/main/docs/sonataflow-orchestration.md"><span class="doc-t">Workflow Orchestration with SonataFlow</span><span class="arrow">→</span><span class="doc-d">Orchestrating the pipelines, async callback patterns and MinIO-based state transfer.</span></a>
       <a class="doc" href="https://github.com/samschifman/carewright/blob/main/docs/openshell-agent-security.md"><span class="doc-t">Agent Security with OpenShell</span><span class="arrow">→</span><span class="doc-d">Per-agent sandboxes and security policies on OpenShift.</span></a>
-      <a class="doc" href="https://github.com/samschifman/carewright/blob/main/docs/mcp-gateway-tool-governance.md"><span class="doc-t">Tool Governance with MCP Gateway</span><span class="arrow">→</span><span class="doc-d">Governing agent tool access with aggregation, prefixing and virtual servers.</span></a>
       <a class="doc" href="https://github.com/samschifman/carewright/blob/main/docs/api-gateway.md"><span class="doc-t">API Gateway</span><span class="arrow">→</span><span class="doc-d">One URL in front of pod-split services with path-based routing.</span></a>
       <a class="doc" href="https://github.com/samschifman/carewright/tree/main/dev_docs"><span class="doc-t">Design docs, spikes &amp; project plan</span><span class="arrow">→</span><span class="doc-d">Internal development documents in <code>dev_docs/</code>. Point-in-time references.</span></a>
     </div>
@@ -704,48 +703,35 @@
   <div class="wrap">
     <div class="sec-head">
       <span class="eyebrow">Getting started</span>
-      <h2>Run the whole pipeline locally</h2>
-      <p class="lede">CPG PDF, parse, extract DMN, deploy decisions, generate a care plan. The repo ships a synthetic hypertension guideline and two patient bundles so you can see both pathways.</p>
+      <h2>Deploy with the CareWright operator</h2>
+      <p class="lede">The operator manages the CPG Ingester and Care Plan Writer pipelines, their sandboxes, workflows, and browser interfaces. Use the documented OpenShift development deployment and synthetic fixtures to evaluate the system.</p>
     </div>
     <div class="start">
       <div>
         <ol>
-          <li>Configure credentials: copy <code>platform/litellm/deploy/.env.example</code> and add your OpenAI key.</li>
-          <li>Start infrastructure with <code>podman-compose up -d</code> (Kogito, ACP Writer, MLflow).</li>
-          <li>Parse the CPG with Docling.</li>
-          <li>Extract DMN tables and deploy them to acp-writer.</li>
-          <li>Register the CPG so the guideline resolver can match patient conditions.</li>
-          <li>Post a FHIR patient bundle and get a CarePlan back.</li>
+          <li>Provision the prerequisite operators, artifact storage, OpenShell gateway, and credential Secrets.</li>
+          <li>Install the CareWright CRDs and operator in the target namespace.</li>
+          <li>Configure and create the <code>CPGIngester</code> and <code>CarePlanWriter</code> resources.</li>
+          <li>Check component readiness, then use the documented browser session and review flow for a synthetic pipeline run.</li>
         </ol>
         <div class="prereq">
           <span class="eyebrow">Prerequisites</span>
-          <span>Podman (preferred) or Docker with compose</span>
-          <span>Python 3.11+</span>
-          <span>OpenAI API key for LLM-driven extraction</span>
+          <span>A cluster matching the operator deployment guide</span>
+          <span>Cluster administration access and persistent storage</span>
+          <span>A reachable inference endpoint with credentials in Secrets</span>
         </div>
-        <p style="margin-top:1.5rem;font-size:0.92rem;color:var(--ink-2)">Full walkthrough in the <a href="https://github.com/samschifman/carewright#getting-started">README</a>. Every step is traced in MLflow when running locally.</p>
+        <p style="margin-top:1.5rem;font-size:0.92rem;color:var(--ink-2)">Portable bootstrap and HTTPS Ingress configuration are available for Kubernetes/Kind; full workload, EHR/SMART browser, and recovery validation remain incomplete. Retiring the old local demo does not establish full Kind support.</p>
       </div>
       <div class="cmd">
-        <div><div class="lbl">Parse and extract</div>
-<pre><code>cd cpg-ingester
-python3 -m venv .venv &amp;&amp; source .venv/bin/activate
-pip install -e . -e ../shared
-
-cpg-parse data/synthetic-hypertension-cpg.pdf -o output
-cpg-extract-dmn output/synthetic-hypertension-cpg.md -o output \
-  --deploy --acp-writer-url http://localhost:8082</code></pre></div>
-        <div><div class="lbl">Generate a care plan</div>
-<pre><code># Hypertension + diabetes → medication path
-curl -X POST http://localhost:8082/api/v1/careplans \
-  -H "Content-Type: application/fhir+json" \
-  -d @mock-EHR/data/patient-bundle-medication.json
-
-# Mild hypertension only → lifestyle path
-curl -X POST http://localhost:8082/api/v1/careplans \
-  -H "Content-Type: application/fhir+json" \
-  -d @mock-EHR/data/patient-bundle-lifestyle.json</code></pre></div>
-        <div><div class="lbl">Or deploy to OpenShift</div>
-<pre><code>NAMESPACE=my-carewright ./deploy/install.sh</code></pre></div>
+        <div><div class="lbl">Application deployment</div>
+          <p>Follow the <a href="https://github.com/samschifman/carewright/blob/main/carewright-operator/README.md">operator walkthrough</a> and <a href="https://github.com/samschifman/carewright/blob/main/carewright-operator/docs/openshift-e2e.md">OpenShift end-to-end guide</a>. Configure the parent pipeline resources rather than manually changing operator-managed workloads.</p>
+        </div>
+        <div><div class="lbl">Kubernetes prerequisites and browser access</div>
+          <p>See the <a href="https://github.com/samschifman/carewright/blob/main/carewright-operator/docs/bootstrap-prerequisites.md">bootstrap reference</a> and <a href="https://github.com/samschifman/carewright/blob/main/carewright-operator/docs/ui-exposure.md">HTTPS Ingress configuration</a> for platform-specific requirements and limits.</p>
+        </div>
+        <div><div class="lbl">Component development and evaluation</div>
+          <p>Python CLI tools, UI development servers, and the explicitly selected synthetic slice harness remain available. See the <a href="https://github.com/samschifman/carewright/blob/main/docs/deployment-migration.md">deployment migration note</a> for what was removed, what remains, and how existing local data is handled.</p>
+        </div>
       </div>
     </div>
   </div>

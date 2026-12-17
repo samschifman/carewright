@@ -15,23 +15,17 @@ The mock-EHR uses Medplum as the FHIR server, replacing the previous HAPI FHIR s
 
 ## Getting Started
 
-Start the Medplum stack from the repository root:
+Medplum is prerequisite infrastructure for the operator-managed pipelines, not an
+application component managed by `CPGIngester` or `CarePlanWriter`. Keep its
+[prerequisite chart and loader](deploy/) and configure the writer's SMART client
+and exact browser origin as described in the [operator deployment guide](../carewright-operator/README.md).
+The chart still has OpenShift-specific exposure defaults; it is not yet a
+complete Kubernetes/Kind EHR installer.
 
-```bash
-podman-compose up -d medplum-postgres medplum-redis medplum-server
-```
-
-Wait for the server to be healthy, then run the data loader:
-
-```bash
-podman-compose up medplum-loader
-```
-
-Or start everything at once (loader waits for server automatically):
-
-```bash
-podman-compose up
-```
+The retained `scripts/run-slice-local.sh` evaluation harness explicitly manages
+its own Medplum prerequisites for synthetic data. The component-only
+`deploy/compose-medplum.yml` fixture is also retained, but neither is a complete
+application installation path. See the [deployment migration note](../docs/deployment-migration.md).
 
 ## Patient Data
 
@@ -53,7 +47,7 @@ The `deploy/load-medplum.sh` script automates the full Medplum setup:
 5. Creates demo practitioner users
 6. Registers the acp-writer as a SMART on FHIR app
 
-The script is environment-agnostic — it takes `MEDPLUM_BASE_URL` as input and works in both local podman-compose and OpenShift (as a Job).
+The script is environment-agnostic — it takes `MEDPLUM_BASE_URL` as input and works in the retained synthetic evaluation harness and in a Kubernetes/OpenShift Job.
 
 ### Required environment variables
 
@@ -128,42 +122,36 @@ The loader stores `SMART_CLIENT_ID` and `SMART_CLIENT_SECRET` in Kubernetes Secr
 
 The loader's ServiceAccount is limited to the named Secret and does not print client credentials. After registration or rotation restart the writer BFF. Use `launch openid fhirUser patient/*.read user/Practitioner.read` with Medplum 5.1.27: the summary also needs access to its practitioner author. That provider's PKCE token branch does not enforce the confidential client secret; PKCE and single-use codes remain required. See [security](../docs/security.md).
 
-## Cluster Deployment
+## Cluster prerequisites and image builds
 
-See [`deploy/README.md`](../deploy/README.md) for the full cluster deployment guide.
+The [prerequisite chart](deploy/chart/), Medplum loader, server configuration,
+synthetic fixtures, and component Containerfiles remain. The legacy shell
+installation/teardown wrappers are retired. See
+[building component images](../docs/component-images.md) for the loader/UI build
+contexts and the [operator guide](../carewright-operator/README.md) for configuring
+the writer that consumes this infrastructure.
 
-### Quick reference
-
-```bash
-# Full deploy (builds + Helm + loader job + SMART credential wiring)
-mock-EHR/deploy/deploy.sh --config deploy/config/cluster.env
-
-# Redeploy without rebuilding images
-mock-EHR/deploy/deploy.sh --skip-build --tag <sha> --config deploy/config/cluster.env
-
-# Verify
-mock-EHR/deploy/verify.sh --config deploy/config/cluster.env
-
-# Teardown (preserves Secrets and ImageStreams)
-mock-EHR/deploy/teardown.sh --config deploy/config/cluster.env
-```
-
-The deploy script:
-1. Builds/pushes Docker Hub images to the internal registry (postgres, redis, medplum) to avoid rate limits
-2. Builds custom images (mock-ehr-app, ips-viewer, medplum-loader)
-3. Installs the Helm chart with all image tags and namespace overrides
-4. If `medplum-user-credentials` Secret exists, enables the loader job — which seeds patient data, creates demo users, and registers the SMART app (writing credentials to the `smart-client-credentials` Secret)
-5. Restarts the IPS Viewer to mount the SMART credentials
-6. Deploys the mock-ehr-mcp server and registration
-
-### Known issue: Docker Hub rate limits
-
-`mock-EHR/ui/Containerfile` and `mock-EHR/ips-viewer/Containerfile` still pull base images from Docker Hub (`node:22-alpine`, `nginxinc/nginx-unprivileged:alpine`). On shared cluster egress IPs these can hit anonymous pull rate limits. cpg-ingester's UI has been migrated to UBI base images; mock-EHR migration is pending.
+The application operator/bootstrap does **not** install this EHR stack, register
+its SMART client, or seed its users/patients. The chart still contains
+OpenShift-specific defaults, including exposure and storage settings, and needs
+environment-specific review. It is not a general Kubernetes/Kind EHR installer.
 
 ## Version Pinning
 
 All Medplum components are pinned to version **5.1.27**. See `dev_docs/ui/mock-ehr-design.md` for the version pinning rationale and upgrade process.
 
-The OAuth page redirects only to an allowlist of exact writer UI origins (comma-separated, `scheme://host[:port]`); an empty allowlist refuses authorization, and only the fixed `/api/v1/launch/callback` path is accepted. The allowlist is a **deploy-time** setting: the UI reads `smartRedirectOrigins` from `/config.json`, so one published image serves any deployment. When `/config.json` supplies the key, its value replaces anything compiled into the image, and an empty or malformed value refuses every redirect. The `VITE_SMART_REDIRECT_ORIGINS` build argument remains as the fallback for local compose and dev servers, where no `/config.json` is mounted. See [security](../docs/security.md) for the Medplum login-API probe and deployment requirements.
+The OAuth page redirects only to an allowlist of exact writer UI origins (comma-separated, `scheme://host[:port]`); an empty allowlist refuses authorization, and only the fixed `/api/v1/launch/callback` path is accepted. The allowlist is a **deploy-time** setting: the UI reads `smartRedirectOrigins` from `/config.json`, so one published image serves any deployment. When `/config.json` supplies the key, its value replaces anything compiled into the image, and an empty or malformed value refuses every redirect. The `VITE_SMART_REDIRECT_ORIGINS` build argument remains as the fallback for independent UI development, where no `/config.json` is mounted. See [security](../docs/security.md) for the Medplum login-API probe and deployment requirements.
 
-On OpenShift, `deploy.sh` settles **one writer origin** and uses it for both EHR-side halves of SMART launch: the client the loader registers in the EHR (launch and redirect URIs) and the OAuth page's redirect allowlist, so the two cannot drift. Set `SMART_WRITER_ORIGIN` (environment or `deploy/config/cluster.env`) to the writer UI's route. This configures the EHR only. A launch completes only against a writer BFF that holds the SMART client credentials and uses the same public origin (`ACP_PUBLIC_ORIGIN`); today that is the operator-managed writer, configured through `spec.smart` with `spec.smart.publicOrigin` equal to this value. The script/Helm-deployed writer does not receive those settings, so the fallback origin `https://acp-ui-<NAMESPACE>.<CLUSTER_DOMAIN>` (used when `SMART_WRITER_ORIGIN` is unset) registers a callback that writer cannot serve. `SMART_REDIRECT_ORIGINS` is optional and may add origins, but must include the writer origin; the script and the chart both refuse a list that omits it. The values reach the chart as `acpWriterOrigin` and `mockEhrApp.smartRedirectOrigins`; the chart renders the allowlist into the `/config.json` ConfigMap and rolls the pod when it changes. Because these are deploy-time values, published mock-EHR images (`--skip-build --tag <sha>`) need no rebuild to change the writer origin. After each loader run `deploy.sh` also restarts whichever workloads consume the `smart-client-credentials` Secret, once it has seen the Secret change, because the loader registers a new SMART client.
+When using the prerequisite chart, set `acpWriterOrigin` explicitly to the
+operator-managed writer's actual browser origin; do not rely on the legacy
+writer hostname fallback. The chart uses that origin for the loader's launch
+and callback URIs and the OAuth page's default redirect allowlist.
+`mockEhrApp.smartRedirectOrigins` can add origins but must include the registered
+writer origin. Configure the writer's `spec.smart` credentials, public origin,
+issuer allowlist, redirect URI, and write-target issuers to match.
+
+The loader registers a new SMART client on each run. Verify that the expected
+`smart-client-credentials` Secret was refreshed successfully, then restart any
+writer BFF consuming its values as environment variables; the removed wrappers
+no longer do that automatically. The Secret must be available in the writer's
+namespace. Keep it out of UI mounts and version control.

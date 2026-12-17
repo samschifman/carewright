@@ -9,7 +9,7 @@ and Certificate watches are enabled only when their APIs exist. See
 establish full Kubernetes workload compatibility; the walkthrough below remains
 the validated OpenShift path.
 
-Run the commands below from the **CareWright monorepo root**. They target `jrao-carewright`; to use another namespace, copy the [operator overlay](config/overlays/jrao-carewright) and change its namespace, `WATCH_NAMESPACE`, and namespace-qualified service URLs before applying it. Keep this operator-managed path separate from the component `deploy/` scripts in the same namespace. You need `oc` logged in with cluster-admin access, plus `helm`, `jq`, `curl`, `openssl`, a default StorageClass, and OpenShift OVN-Kubernetes. This walkthrough explicitly retains development MinIO storage and an unauthenticated, cluster-internal OpenShell gateway; do not use it for production or real patient data.
+Run the commands below from the **CareWright monorepo root**. They target `jrao-carewright`; to use another namespace, copy the [operator overlay](config/overlays/jrao-carewright) and change its namespace, `WATCH_NAMESPACE`, and namespace-qualified service URLs before applying it. Legacy component deployment wrappers and application charts are retired; configure the parent pipeline CRs rather than manually managing their generated application resources. You need `oc` logged in with cluster-admin access, plus `helm`, `jq`, `curl`, `openssl`, a default StorageClass, and OpenShift OVN-Kubernetes. This walkthrough explicitly retains development MinIO storage and an unauthenticated, cluster-internal OpenShell gateway; do not use it for production or real patient data.
 
 ## 1. Install the prerequisites
 

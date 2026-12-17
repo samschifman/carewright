@@ -37,7 +37,7 @@ The system has four application components connected by standards-based contract
 | [`cpg-ingester/`](cpg-ingester/) | Parses CPG documents (via Docling) and produces DMN decision tables, recommendations, and BPMN automation templates for acp-writer. Includes a PatternFly 6 / React 19 UI for upload, progress monitoring, and human-in-the-loop review with cyclical feedback gates, plus a FastAPI BFF that mediates between the UI and SonataFlow/MinIO. |
 | [`acp-writer/`](acp-writer/) | Composes patient-specific care plans by invoking DMN decision services (Drools/Kogito), retrieving recommendations from its vector store, and integrating patient data from FHIR. Outputs FHIR CarePlans and BPMN for automatable activities. The decision engine and vector store are internal implementation details. Includes the clinician review UI (SMART on FHIR). |
 | [`automation/`](automation/) | Receives, validates, and stores approved BPMN produced by acp-writer. Process execution is not included in this release. |
-| [`carewright-operator/`](carewright-operator/) | Kubernetes operator for cluster-managed `CPGIngester` and `CarePlanWriter` resources. It provisions OpenShell sandboxes for processing components and reconciles their Kubernetes services, UIs, routes, and SonataFlow workflows. See its [deployment and prerequisite guide](carewright-operator/README.md#bootstrap-prerequisites-on-openshift). |
+| [`carewright-operator/`](carewright-operator/) | Kubernetes operator for cluster-managed `CPGIngester` and `CarePlanWriter` resources. It provisions OpenShell sandboxes for processing components and reconciles their Kubernetes services, UIs, routes, and SonataFlow workflows. See its [deployment and prerequisite guide](carewright-operator/README.md#1-install-the-prerequisites). |
 | [`mock-EHR/`](mock-EHR/) | Mock EHR built on Medplum (FHIR R4, OAuth, SMART on FHIR). Includes a clinical-facing React UI ("CareView EHR") and an IPS Viewer SMART app. Used for development and demonstration. See [`mock-EHR/README.md`](mock-EHR/README.md). |
 | [`platform/`](platform/) | Shared infrastructure services (MaaS, MLflow) consumed by multiple application components. On OpenShift AI these are platform capabilities; for local dev this directory provides equivalent deployments. |
 | [`shared/`](shared/) | Shared contracts and utilities across components. Used sparingly to prevent coupling. |
@@ -83,160 +83,38 @@ Individual Videos:
 
 ## Getting Started
 
-This walks through the full pipeline: CPG PDF → parse → extract DMN → deploy decisions → generate care plan.
+Use the **operator-managed deployment path** for the application pipelines:
 
-### Local demo stack (one command)
+1. Follow the [operator deployment guide](carewright-operator/README.md) to provision
+   prerequisites, install the CRDs/operator, and create `CPGIngester` and
+   `CarePlanWriter` resources. Keep credentials in Kubernetes Secrets; do not put
+   their values in manifests or shell command arguments.
+2. For the validated OpenShift development procedure and troubleshooting, use the
+   [end-to-end guide](carewright-operator/docs/openshift-e2e.md).
+3. For Kubernetes/Kind, read the [bootstrap reference](carewright-operator/docs/bootstrap-prerequisites.md)
+   and [Ingress/HTTPS configuration](carewright-operator/docs/ui-exposure.md).
+   Portable bootstrap and UI exposure are implemented, but a healthy operator
+   Deployment is not proof of a complete application deployment. Full Kind
+   workload, EHR/SMART browser, and recovery validation remain incomplete.
+4. Use the browser entry and review flow documented for that deployment. A Ready
+   custom resource does not prove that an ingestion or care-plan run completed.
 
-For a demo or a full local run of both pipelines with the SonataFlow orchestration, three scripts manage the orchestrated compose profile in podman:
+The full-system Compose launchers and legacy root/component deployment scripts have been removed. See the
+[deployment migration note](docs/deployment-migration.md) for the scope, retained
+evaluation tooling, and existing local data/backups. There is no automatic
+migration of local volumes or snapshots into an operator-managed deployment.
 
-```bash
-scripts/demo-up.sh --clean                 # empty stack: fresh Medplum, no guidelines, no runs
-scripts/demo-up.sh --clean --model gpt-6-astra   # choose the LiteLLM model alias (this is the default)
-scripts/demo-backup.sh [NAME]              # snapshot guidelines, patients and care plans (not run history)
-scripts/demo-down.sh                       # stop, keep data (--purge deletes it)
-scripts/demo-up.sh --restore [NAME]        # bring a snapshot back exactly as it was (newest by default)
-```
+### Component development and evaluation
 
-Backups live under `working/backups/`. The scripts need `platform/litellm/deploy/.env` and `mock-EHR/deploy/.env` (see step 1 below) and a running podman machine. Ports: CareView 3000, acp-writer 3001, Medplum 3002, cpg-ingester 3003.
+Python services, CLI tools, UI development servers, and their unit tests remain
+available; see each component's README. These are component development tools,
+not another complete-system installation path. Component Containerfiles and image
+publishing remain; see [building component images](docs/component-images.md).
 
-### Prerequisites
-
-- [Podman](https://podman.io/) (preferred) or Docker with compose support
-- Python 3.11+
-- OpenAI API key (for LLM-driven extraction)
-
-### 1. Configure credentials
-
-```bash
-cp platform/litellm/deploy/.env.example platform/litellm/deploy/.env
-# Edit .env with your OpenAI API key
-```
-
-### 2. Start infrastructure services
-
-```bash
-podman-compose up -d   # or: docker compose up -d
-# Wait for services (includes MLflow on port 5000)
-curl -sf http://localhost:8081/q/health/ready > /dev/null && echo "Kogito ready"
-curl -sf http://localhost:8082/health/ready > /dev/null && echo "ACP Writer ready"
-curl -sf http://localhost:5000/health > /dev/null && echo "MLflow ready"
-```
-
-The writer's state-changing endpoints require a per-service credential in the
-`X-Service-Token` header. Compose gives the containers local defaults; the
-host-side commands in steps 4–6 need the same values in your shell:
-
-```bash
-# Local compose defaults: synthetic data, localhost only. Never use them on a
-# cluster. If you override these for compose, export the same values here.
-export SERVICE_TOKEN_ACP_DECISION_ENGINE="${SERVICE_TOKEN_ACP_DECISION_ENGINE:-carewright-local-service-token-acp-decision-engine-dev-only}"
-export SERVICE_TOKEN_ACP_LLM_REASONING="${SERVICE_TOKEN_ACP_LLM_REASONING:-carewright-local-service-token-acp-llm-reasoning-dev-only}"
-export SERVICE_TOKEN_ACP_FHIR_SERVER="${SERVICE_TOKEN_ACP_FHIR_SERVER:-carewright-local-service-token-acp-fhir-server-dev-only}"
-```
-
-Run steps 4–6 in that shell. A call without the header returns 401; see
-[docs/security.md](docs/security.md) for which credential each endpoint accepts.
-
-### 3. Parse a CPG with Docling
-
-```bash
-cd cpg-ingester
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e . -e ../shared
-
-# Parse the synthetic hypertension CPG
-cpg-parse data/synthetic-hypertension-cpg.pdf -o output
-# Produces: output/synthetic-hypertension-cpg.md
-```
-
-### 4. Run the ingestion pipeline and deploy to acp-writer
-
-The multi-agent pipeline parses the CPG, generates and reviews DMN decision
-tables, extracts recommendations, and (with `--acp-writer-url`) deploys the
-results to acp-writer in one run. `cpg-ingest` and `cpg-deploy-dmn` read the
-`SERVICE_TOKEN_ACP_*` variables exported in step 2 and send them for you:
-
-```bash
-cpg-ingest data/synthetic-hypertension-cpg.pdf -o output/my-run \
-  --acp-writer-url http://localhost:8082
-# Generated DMN is written to output/my-run/dmn/*.dmn
-```
-
-To deploy DMN that was generated in a previous run without re-ingesting:
-
-```bash
-cpg-deploy-dmn output/my-run/dmn/*.dmn --acp-writer-url http://localhost:8082
-```
-
-Verify the models are deployed:
-```bash
-curl -sf http://localhost:8082/api/v1/decisions/models | python3 -m json.tool
-```
-
-### 5. Register the CPG
-
-The guideline resolver matches patient conditions against registered CPGs. Register the CPG metadata so the pipeline knows which guidelines apply:
-
-```bash
-curl -X POST http://localhost:8082/api/v1/guidelines \
-  -H "Content-Type: application/json" \
-  -H "X-Service-Token: $SERVICE_TOKEN_ACP_LLM_REASONING" \
-  -d '{
-    "cpg_id": "cpg-hypertension-v1",
-    "title": "Synthetic Hypertension CPG",
-    "scope": "Essential (primary) hypertension, Type 2 diabetes mellitus",
-    "version": "1.0",
-    "publication_date": "2024-01-01"
-  }'
-```
-
-The `scope` field is matched against patient condition display text — include all conditions the guideline covers.
-
-### 6. Generate a care plan
-
-Post patient data (FHIR Bundle) to the acp-writer API:
-```bash
-# Patient with hypertension + diabetes → medication path
-curl -X POST http://localhost:8082/api/v1/careplans \
-  -H "Content-Type: application/fhir+json" \
-  -H "X-Service-Token: $SERVICE_TOKEN_ACP_FHIR_SERVER" \
-  -d @mock-EHR/data/patient-bundle-medication.json | python3 -m json.tool
-
-# Patient with mild hypertension only → lifestyle path
-curl -X POST http://localhost:8082/api/v1/careplans \
-  -H "Content-Type: application/fhir+json" \
-  -H "X-Service-Token: $SERVICE_TOKEN_ACP_FHIR_SERVER" \
-  -d @mock-EHR/data/patient-bundle-lifestyle.json | python3 -m json.tool
-```
-
-### 7. Tear down
-
-```bash
-podman-compose down   # or: docker compose down
-```
-
-### What each step exercises
-
-| Step | Component | Red Hat AI tech |
-|---|---|---|
-| Parse CPG | cpg-ingester | Docling |
-| Extract DMN | cpg-ingester | LLM via LiteLLM (OpenAI GPT-5.6 or Claude) |
-| Deploy DMN | cpg-ingester → acp-writer API | — |
-| Register CPG | acp-writer API | — |
-| Generate CarePlan | acp-writer → decision-service (JIT) | Drools/Kogito |
-
-All pipeline steps are traced in [MLflow](http://localhost:5000) when running locally.
-
-## OpenShift Deployment
-
-The system runs on OpenShift with Red Hat AI platform capabilities. Each component has its own Helm chart under `deploy/chart/`.
-
-```bash
-# Deploy all components (requires oc login and a target namespace)
-NAMESPACE=sschifma-cpg-to-acp ./deploy/install.sh
-```
-
-On OpenShift, MaaS replaces LiteLLM for governed inference routing, and MLflow tracing is provided by the RHOAI-managed MLflow instance. See `platform/README.md` for details.
+The explicitly selected [slice evaluation harness](compose.slice.yml) and
+`scripts/run-slice-local.sh` remain pending evaluation-owner sign-off. The slice
+configuration is self-contained and is for synthetic evaluation only; it is not
+an operator deployment, cluster verification command, or general demo stack.
 
 ## Standards Versions
 

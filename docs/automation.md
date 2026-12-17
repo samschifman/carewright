@@ -21,13 +21,13 @@ The shared validation ladder checks process IR and expressions, compiles and val
 | Variable | Purpose |
 |---|---|
 | `AUTOMATION_SERVICE_URL` | acp-writer's publication target. No cluster default is configured in this release. |
-| `AUTOMATION_SERVICE_TOKEN` | Shared token required for automation write routes. The Compose-only default is for local development, not a cluster credential. |
+| `AUTOMATION_SERVICE_TOKEN` | Shared token required for automation write routes. The retained slice default is for synthetic evaluation, not a cluster credential. |
 | `BPMN_PREFLIGHT_URL` | Optional Kogito endpoint for template `validate_only` checks during ingester generation and review. Unset disables this extra engine preflight. |
 | `ACP_JOB_STORE_DIR` | Local fallback directory for acp-writer publication jobs when the PHI artifact store is unavailable; defaults to `data/automation-publications`. |
 | `AUTOMATION_STORE_DIR` | Local fallback directory for automation records when the PHI artifact store is unavailable; defaults to `data/automations`. |
 | `ACP_AUTOMATION_DEFAULT_MONITORING_PERIOD` | Fallback ISO duration for a monitoring period when no CPG, CarePlan period, or policy value supplies one; defaults to `P90D`. |
 
-The automation service is Compose-only and is not deployed to the cluster. Its Compose default token is a development value, not a secret. The service's health and read-only list/get routes do not require the token, so keep it on a trusted local network. The base Compose file does not publish its port; `scripts/run-slice-local.sh` binds the slice port to `127.0.0.1:8096`.
+The automation receiver is retained in the synthetic slice/evaluation harness and is not deployed by the application operator. Its slice default token is a development value, not a cluster credential. The service's health and read-only list/get routes do not require the token. The explicitly selected `compose.slice.yml`, used by `scripts/run-slice-local.sh`, binds its host port to `127.0.0.1:8096`.
 
 ## Publication states
 

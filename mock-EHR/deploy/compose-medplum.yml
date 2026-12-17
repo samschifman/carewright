@@ -4,7 +4,8 @@
 # Usage:
 #   podman-compose -f mock-EHR/deploy/compose-medplum.yml up -d
 #
-# The root compose.yml includes this file — you typically don't run it standalone.
+# Component-only development fixture; not a complete CareWright deployment.
+# The operator-managed deployment uses the prerequisite chart/loader instead.
 
 services:
   medplum-postgres:

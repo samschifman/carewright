@@ -4,10 +4,12 @@ User-facing documentation for the CPG-to-Actionable Care Plans system.
 
 | Document | Description |
 |---|---|
+| [Application deployment](../carewright-operator/README.md) | Canonical operator-managed application deployment and prerequisite references |
+| [Deployment migration](deployment-migration.md) | Removed legacy scripts/manifests, retained tooling, and existing-environment considerations |
+| [Component image builds](component-images.md) | Retained Containerfiles, build contexts, and image-publishing inputs |
 | [Reference-release security](security.md) | Sessions, service credentials, signed approvals, exposure/access matrices and accepted gaps |
 | [Agent Security with OpenShell](openshell-agent-security.md) | How OpenShell sandboxes enforce per-agent security policies on OpenShift |
-| [Tool Governance with MCP Gateway](mcp-gateway-tool-governance.md) | How MCP Gateway governs AI agent tool access with aggregation, prefixing, and virtual servers |
-| [API Gateway](api-gateway.md) | How the API gateway unifies pod-split services behind a single URL with path-based routing |
+| [API Gateway](api-gateway.md) | Historical separate-gateway design; not part of the operator-managed deployment |
 | [Workflow Orchestration with SonataFlow](sonataflow-orchestration.md) | How SonataFlow orchestrates the pipelines, async callback patterns, and MinIO-based state transfer |
 | [Adversarial Review Pattern](adversarial-review-pattern.md) | How agents check agents — the adversarial review architecture across both pipelines |
 | [Clinical Data Question Answering](clinical-data-qa.md) | How acp-writer extracts patient data from FHIR IPS bundles — layered resolution, temporal primitives, benchmarking |

@@ -114,13 +114,15 @@ def test_automation_image_copies_only_the_shared_package_inputs():
     ]
 
 
-def test_slice_mounts_live_only_in_the_slice_compose_override():
+def test_slice_mounts_remain_in_the_evaluation_harness_not_container_builds():
     root = Path(__file__).resolve().parents[2]
-    base = (root / "compose.yml").read_text()
-    slice_override = (root / "compose.slice.yml").read_text()
-    for token in ("ACP_RUN_ARTIFACT_DIR", "CPG_INGESTER_MOCK_RUN_DIR", "./working/slice-run"):
-        assert token not in base
-        assert token in slice_override
+    slice_config = (root / "compose.slice.yml").read_text()
+    runner = (root / "scripts" / "run-slice-local.sh").read_text()
+    assert "ACP_RUN_ARTIFACT_DIR" in slice_config
+    assert "./working/slice-run" in slice_config
+    assert "CPG_INGESTER_MOCK_RUN_DIR" in runner
+    containerfile = (root / "acp-writer" / "ui" / "Containerfile").read_text()
+    assert "working/slice-run" not in containerfile
 
 
 def test_mock_scenario_is_not_a_container_build_argument():

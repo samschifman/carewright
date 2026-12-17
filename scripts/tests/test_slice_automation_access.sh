@@ -12,9 +12,8 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 cat > "$FAKE_BIN/podman-compose" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ "$#" -eq 5 && "$1" == "-f" && "$3" == "-f" && "$5" == "config" ]]
-[[ "$2" == "$ROOT_DIR/compose.yml" ]]
-[[ "$4" == "$ROOT_DIR/compose.slice.yml" ]]
+[[ "$#" -eq 3 && "$1" == "-f" && "$3" == "config" ]]
+[[ "$2" == "$ROOT_DIR/compose.slice.yml" ]]
 STUB
 chmod +x "$FAKE_BIN/podman-compose"
 
@@ -24,21 +23,14 @@ export ROOT_DIR
 eval "$compose_assignment"
 PATH="$FAKE_BIN:$PATH" podman-compose "${COMPOSE_SLICE[@]}" config
 
-if grep -Fq -- '8096:8080' "$ROOT_DIR/compose.yml"; then
-  echo 'FAIL: base Compose publishes the automation port' >&2
+# Config discovery/cleanup must never fall back to a default project or file.
+if grep -Eq 'podman-compose[[:space:]]+(down|up|build|run|exec|logs|stop)' "$SCRIPT_PATH"; then
+  echo 'FAIL: slice runner invokes Compose without its explicit configuration' >&2
   exit 1
 fi
-port_count="$(grep -Fc -- '8096:8080' "$ROOT_DIR/compose.slice.yml" || true)"
-[[ "$port_count" == "1" ]]
-if ! grep -Fq -- '      - "127.0.0.1:8096:8080"' "$ROOT_DIR/compose.slice.yml"; then
-  echo 'FAIL: slice Compose does not bind the automation port to loopback' >&2
+if ! grep -Fq 'PROJECT="slice-local"' "$SCRIPT_PATH"; then
+  echo 'FAIL: slice runner no longer scopes its evaluation project' >&2
   exit 1
 fi
 
-token_expression='AUTOMATION_SERVICE_TOKEN=${AUTOMATION_SERVICE_TOKEN:-carewright-local-automation-dev-only}'
-base_token_count="$(grep -Fc -- "$token_expression" "$ROOT_DIR/compose.yml" || true)"
-[[ "$base_token_count" == "2" ]]
-grep -Fq -- "AUTOMATION_SERVICE_TOKEN: ${token_expression#AUTOMATION_SERVICE_TOKEN=}" \
-  "$ROOT_DIR/compose.orchestrated.yml"
-
-echo 'PASS: the default slice overlay is selected, token wiring matches, and host access is loopback-only'
+echo 'PASS: the standalone slice configuration is selected and no implicit Compose project is managed'

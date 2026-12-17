@@ -102,26 +102,18 @@ data = resolve_ref(incoming, "field_name", store)
 
 ## Deployment
 
-### SonataFlow operator
+Use the [operator deployment guide](../carewright-operator/README.md). The
+prerequisite bootstrap installs/reuses SonataFlow and the artifact store; it does
+not create the application pipelines. After the CareWright operator and parent
+pipeline CRs are installed, the operator creates workflows and their properties
+ConfigMaps, rewrites generated component endpoints/callbacks, and wires scoped
+Secret references. Do not apply the component-owned source YAML directly over
+those generated workflows.
 
-The SonataFlow operator must be installed on the OpenShift cluster. Workflows are deployed as `SonataFlow` custom resources:
-
-```bash
-oc apply -f cpg-ingester/deploy/orchestrator/cpg-ingester-workflow.yaml
-oc apply -f acp-writer/deploy/orchestrator/acp-writer-workflow.yaml
-```
-
-The operator creates a pod for each workflow that exposes a REST API for starting and querying workflow instances.
-
-### MinIO
-
-MinIO is deployed as a single-pod service for development/demo. Production deployments should use a managed S3 service or multi-node MinIO.
-
-```bash
-oc apply -f deploy/platform/minio.yaml
-```
-
-Pods connect via `ARTIFACT_STORE_URL=http://minio:9000` with access keys configured via `ARTIFACT_STORE_ACCESS_KEY` and `ARTIFACT_STORE_SECRET_KEY`.
+Use the bootstrap reference to select MinIO or the OpenShift ODF/NooBaa
+backend, and use the bootstrap's reported endpoint/profile/Secret inputs in
+both pipeline CRs. No artifact data migration is automatic; see the
+[bootstrap reference](../carewright-operator/docs/bootstrap-prerequisites.md).
 
 ### OpenShell integration
 

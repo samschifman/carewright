@@ -1,5 +1,11 @@
 # API Gateway for Pod-Split Services
 
+> This document describes the earlier separate API-gateway topology, not the
+> current application installer. Legacy deployment wrappers are retired. Use the
+> [operator guide](../carewright-operator/README.md) for generated BFF/workflow
+> endpoint wiring; the operator does not install the separate gateway described
+> below.
+
 This document describes the API gateway that provides a unified REST interface to the acp-writer pod-split deployment. External callers see one URL; the gateway routes each request to the correct backend pod by path.
 
 ## Why an API Gateway?
@@ -83,24 +89,22 @@ Timeouts are set to 600 seconds to accommodate LLM inference calls (plan composi
 
 ## Relationship to Other Gateways
 
-This project has three gateway layers, each at a different level:
+The REST gateway design and OpenShell operate at different levels:
 
 | Gateway | Level | Purpose |
 |---|---|---|
 | **API Gateway** (this doc) | HTTP path routing | Unifies pod-split services behind one URL |
-| **[MCP Gateway](mcp-gateway-tool-governance.md)** | MCP protocol | Governs AI agent tool access with identity + filtering |
 | **[OpenShell](openshell-agent-security.md)** | Network/kernel | Enforces per-pod network policies at the kernel level |
 
-The API gateway handles infrastructure routing. MCP Gateway handles application-level tool governance. OpenShell handles network-level security. They operate independently and complement each other.
+The API gateway design handles infrastructure routing; OpenShell handles network-level security. Legacy standalone MCP gateway manifests are retired; the operator-managed writer MCP component is unchanged.
 
 ## Deployment
 
-```bash
-oc apply -f deploy/mcp-gateway/acp-writer-api-gateway.yaml
-```
+The earlier gateway deployment is not part of the operator-managed application
+path. Do not apply a separate routing layer based on this design description;
+configure clients against the operator-reported BFF endpoints instead.
 
 ## Further Reading
 
 - [Agent Security with OpenShell](openshell-agent-security.md) — why the pods are split
-- [Tool Governance with MCP Gateway](mcp-gateway-tool-governance.md) — application-level tool access control
 - [acp-writer OpenAPI spec](../acp-writer/api/openapi.yaml) — full API surface definition

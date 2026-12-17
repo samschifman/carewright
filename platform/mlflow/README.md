@@ -6,7 +6,8 @@ MLflow provides end-to-end tracing and observability across the CPG-to-ACP pipel
 
 | Environment | How MLflow runs |
 |---|---|
-| **Local dev** | Container in `compose.yml` (`ghcr.io/mlflow/mlflow`) on port 5000 |
+| **Kubernetes / Kind** | Supply a reachable MLflow deployment or external tracking server; the application operator does not install one |
+| **Synthetic slice evaluation** | MLflow container in the explicitly selected `compose.slice.yml`, bound to loopback port 5000 |
 | **OpenShift** | Managed by RHOAI MLflow Operator — no deployment needed from this project |
 
 ## Configuration
@@ -15,8 +16,9 @@ Set `MLFLOW_TRACKING_URI` to point your services at the MLflow server:
 
 | Environment | Value |
 |---|---|
-| Local (compose) | `http://mlflow:5000` (set automatically in compose.yml) |
-| OpenShift | The MLflow Route URL (set in Helm chart values) |
+| Operator-managed pipelines | Set `spec.observability.mlflowTrackingURI` on each pipeline CR |
+| Synthetic slice evaluation | `http://mlflow:5000` inside the evaluation network |
+| OpenShift | The reachable MLflow Route URL in `spec.observability.mlflowTrackingURI` |
 | CLI tools | `export MLFLOW_TRACKING_URI=http://localhost:5000` |
 
 ## What's traced

@@ -18,16 +18,19 @@ LiteLLM provides a unified OpenAI-compatible endpoint that proxies requests to a
 
 ### Setup
 
+Run these examples from the repository root.
+
 1. Copy `.env.example` to `.env` and add your OpenAI API key:
    ```bash
    cp platform/litellm/deploy/.env.example platform/litellm/deploy/.env
    ```
 
-2. Run via compose (see root `compose.yml`) or standalone:
+2. For isolated component development, run a loopback-bound container. For the
+   full application, configure a reachable inference endpoint through the
+   [operator deployment](../carewright-operator/README.md) instead:
    ```bash
-   cd platform/litellm
-   podman build -f deploy/Containerfile -t cpg-litellm .
-   podman run -p 4000:4000 --env-file deploy/.env cpg-litellm
+   podman build -f platform/litellm/deploy/Containerfile -t cpg-litellm platform/litellm
+   podman run -p 127.0.0.1:4000:4000 --env-file platform/litellm/deploy/.env cpg-litellm
    ```
 
 ### Test
@@ -63,14 +66,15 @@ LiteLLM crashes at startup if any configured model has missing credentials, so b
    LITELLM_MASTER_KEY=sk-change-me
    ```
 
-3. Set up GCP credentials and add the volume mount to `compose.yml` under the `litellm` service:
-   ```yaml
-   volumes:
-     - ${HOME}/.config/gcloud/application_default_credentials.json:/app/credentials.json:ro
-   environment:
-     - GOOGLE_APPLICATION_CREDENTIALS=/app/credentials.json
+3. For isolated component development, mount your GCP credentials read-only and
+   pass the credential path to that container (never commit the credential file):
+   ```bash
+   podman run -p 127.0.0.1:4000:4000 --env-file platform/litellm/deploy/.env \
+     -v "${HOME}/.config/gcloud/application_default_credentials.json:/app/credentials.json:ro" \
+     -e GOOGLE_APPLICATION_CREDENTIALS=/app/credentials.json cpg-litellm
    ```
 
-4. Rebuild: `podman-compose build litellm`
+4. If the model configuration changed, rebuild the image with the component's
+   `deploy/Containerfile` before starting the replacement container.
 
 The cpg-ingester CLI uses whichever model is named `default` in the LiteLLM config — no code change needed when switching providers.

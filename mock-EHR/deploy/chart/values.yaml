@@ -3,7 +3,7 @@ image:
   namespace: carewright
 
 postgres:
-  # Overridden by deploy scripts with the correct namespace
+  # Retained prerequisite chart: review images and environment-specific settings explicitly
   image: quay.io/carewright/postgres:16
   replicas: 1
   resources:
@@ -93,7 +93,7 @@ loader:
     name: medplum-loader
     tag: latest
 
-# Cluster domain for route hostnames (overridden by deploy scripts)
+# Cluster domain for route hostnames (configure explicitly)
 clusterDomain: ""
 
 # The writer UI origin (scheme://host[:port]) as the browser sees it. One value

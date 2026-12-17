@@ -143,8 +143,10 @@ When the downstream notification fails, the run is not failed. The orchestrator
 records `notificationWarning`/`notificationResult`, and the BFF surfaces them as
 **run warnings** on the run detail: either "artifacts were not automatically
 loaded into the care plan writer" or the list of artifacts the writer rejected
-(`<kind>:<code>`). The published artifacts remain valid and can be loaded with
-`deploy/load-published-artifacts.sh`.
+(`<kind>:<code>`). The published artifacts remain valid. Check the writer
+reference, reported BFF endpoint, service credentials, and notification warning
+before retrying delivery. Do not use an unauthenticated legacy loader to bypass
+the writer's API contracts.
 
 Decision model IDs are stable slugs of the manifest decision name (for example,
 `Treatment Recommendation` becomes `treatment-recommendation`). The same ID is
@@ -276,9 +278,10 @@ match a configured scheme, host, and effective port. Missing configuration or
 a disallowed callback returns HTTP 400 before background work starts; callback
 delivery rechecks the origin and never follows redirects.
 
-`compose.orchestrated.yml` sets `http://sonataflow-devmode:8080` on each async
-service. Operator-managed deployments also need their workflow Service origin
-in this variable; the operator wiring is delivered separately in Track B6.
+The operator derives `WORKFLOW_CALLBACK_ORIGIN` from the pipeline's workflow
+Service URL and configures its async processing components. For independent
+component development, configure this explicitly for your reachable workflow;
+do not reuse another deployment's origin.
 
 ## Backend-for-Frontend (BFF)
 
@@ -336,26 +339,16 @@ Every run, upload and review route needs an operator session, and the UI stops a
 
 | Variable | Local value | Why |
 |---|---|---|
-| `CPG_PUBLIC_ORIGIN` | `http://localhost:3003` | The exact origin the browser shows for the UI (Vite dev server and the Compose UI both use port 3003). State-changing requests from any other origin are refused. Use `localhost`, not `127.0.0.1`, in the browser as well. |
+| `CPG_PUBLIC_ORIGIN` | `http://localhost:3003` | The exact origin the browser shows for the UI (the Vite dev server uses port 3003). State-changing requests from any other origin are refused. Use `localhost`, not `127.0.0.1`, in the browser as well. |
 | `SESSION_COOKIE_SECURE` | `false` | The session cookie is `Secure` by default, which a plain-HTTP page will not send back. `false` is accepted only with a localhost HTTP origin. |
 | `CPG_DEV_AUTO_SESSION` | `true` | Creates the session without a launch link. Off by default. |
 
 Standalone: export the three values before `uvicorn` as shown above, run `npm run dev` in `cpg-ingester/ui`, and open `http://localhost:3003`.
 
-Compose already sets the first two for `cpg-ingester-bff`; pass the third when you start it:
+**Local launch link (any mode).** When the BFF connects to SonataFlow, the auto-session does not apply. Set a locally generated `SERVICE_TOKEN_CPG_BFF` in the BFF environment before starting it, and make that same value available to the command below. Mint a single-use link against the loopback-bound BFF, then open it through the UI origin so the cookie is set for the page you will use. Treat the returned link as a bearer credential; do not paste it into logs or public chat.
 
 ```bash
-CPG_DEV_AUTO_SESSION=true podman-compose --profile ingester-pods up cpg-ingester-bff cpg-ingester-ui
-# then open http://localhost:3003
-```
-
-**Local launch link (any mode).** When the BFF is not in mock mode (for example the orchestrated Compose profile, where `SONATAFLOW_URL` is set) the auto-session does not apply. Mint a single-use link against the local BFF with its service token, then open it through the UI origin so the cookie is set for the page you will use:
-
-```bash
-# Compose default; use your own value if you overrode it. Standalone: export
-# SERVICE_TOKEN_CPG_BFF to any value before starting uvicorn, and use it here.
-export SERVICE_TOKEN_CPG_BFF="${SERVICE_TOKEN_CPG_BFF:-carewright-local-service-token-cpg-bff-dev-only}"
-
+: "${SERVICE_TOKEN_CPG_BFF:?Set the same local service token used by the BFF}"
 curl -s -X POST http://localhost:8095/api/v1/admin/launch-links \
   -H "X-Service-Token: $SERVICE_TOKEN_CPG_BFF"
 # {"url": "/api/v1/launch/<token>", "expiresIn": 600}
@@ -383,69 +376,26 @@ Without `SONATAFLOW_URL` / `MINIO_ENDPOINT` set, the BFF starts in mock mode aut
 
 ## Deployment
 
-See [`deploy/README.md`](../deploy/README.md) for the full cluster deployment guide.
+Use the [operator deployment guide](../carewright-operator/README.md) for the
+application pipelines. Configure component images on the `CPGIngester` CR;
+[building component images](../docs/component-images.md) lists the retained
+Containerfiles and build contexts. Legacy component deployment wrappers are
+retired. For isolated BFF/UI development, use the host processes in
+[Running locally](#running-locally) and [Local development](#local-development).
 
-### Quick reference
-
-```bash
-# Full deploy (builds + Helm + OpenShell sandboxes)
-cpg-ingester/deploy/deploy.sh --config deploy/config/cluster.env
-
-# Redeploy without rebuilding images
-cpg-ingester/deploy/deploy.sh --skip-build --tag <sha> --config deploy/config/cluster.env
-
-# Verify (includes BFF minio/sonataflow dependency check)
-cpg-ingester/deploy/verify.sh --config deploy/config/cluster.env
-
-# Teardown (preserves Secrets and ImageStreams)
-cpg-ingester/deploy/teardown.sh --config deploy/config/cluster.env
-```
-
-### Pod-split architecture
-
-In cluster mode (`openshellMode: true`), cpg-ingester runs as 4 OpenShell sandboxes + 2 Helm pods:
-
-| Sandbox/Pod | Service | Role |
-|---|---|---|
-| `sb-ingestion` | `cpg-ingester-ingestion` | Docling PDF parsing |
-| `sb-llm-analysis` | `cpg-ingester-llm-analysis` | LLM structure analysis + DMN/recommendation generation |
-| `sb-assembly` | `cpg-ingester-assembly` | Artifact assembly |
-| `sb-delivery` | `cpg-ingester-delivery` | Publish to MinIO |
-| `cpg-ingester-bff` (Helm) | `cpg-ingester-bff` | BFF — upload, run management, SonataFlow trigger |
-| `cpg-ingester-ui` (Helm) | `cpg-ingester-ui` | Web UI (UBI nginx) |
-
-### BFF dependencies
-
-The BFF requires `MINIO_ENDPOINT` and `SONATAFLOW_URL` to be set. Without them it runs in **mock mode** (fake upload, no workflow trigger). The Helm chart sets these by default. The `verify.sh` script checks for `minio=true` and `sonataflow=true` in the BFF health response.
+The operator reconciles the ingestion, llm-analysis, assembly, and delivery
+processing sandboxes, plus regular BFF/UI Deployments and Services. It derives
+internal endpoints and configures the BFF's workflow and artifact-store
+connections. Without those external connections, the standalone BFF can run in
+mock mode; a healthy mock BFF is not proof of a working cluster pipeline.
 
 ### SonataFlow workflow
 
-The `cpgingester` SonataFlow workflow orchestrates: Parse → Analyze → ReviewManifest → Generate → ReviewArtifacts → Assemble → Deliver. The workflow and its props CM (`cpgingester-props.yaml`) are applied automatically by `deploy.sh`.
-
-### OpenShift (Helm only)
-
-All pods are managed by one Helm release. The deploy scripts handle all `--set` overrides:
-
-```bash
-helm upgrade --install cpg-ingester deploy/chart/ \
-  --namespace $NAMESPACE \
-  --set image.namespace=$NAMESPACE
-```
-
-### Docker Compose
-
-Both services are in the root `compose.yml` under the `ingester-pods` profile:
-
-```bash
-CPG_DEV_AUTO_SESSION=true podman-compose --profile ingester-pods up cpg-ingester-bff cpg-ingester-ui
-```
-
-`CPG_DEV_AUTO_SESSION=true` gives the UI an operator session in mock mode; without it, mint a local launch link. See [Local operator session](#local-operator-session).
-
-| Service | Port | Notes |
-|---|---|---|
-| `cpg-ingester-bff` | 8095 | FastAPI, mock mode by default |
-| `cpg-ingester-ui` | 3003 | nginx serving SPA, proxies `/api/` to BFF |
+The ingester's SonataFlow workflow orchestrates Parse → Analyze → ReviewManifest
+→ Generate → ReviewArtifacts → Assemble → Deliver. The operator creates the
+workflow and properties ConfigMap from component-owned sources and embedded
+copies. Do not manually apply source workflows over operator-managed resources. See the [migration note](../docs/deployment-migration.md) for retained
+build/evaluation tools and the remaining full-system provisioning gaps.
 
 ## Data
 

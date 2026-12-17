@@ -1,77 +1,272 @@
+# Synthetic slice/prompt-evaluation harness only, not a full-system deployment.
+# Retained pending evaluation-owner sign-off; use scripts/run-slice-local.sh.
+# The operator is the canonical application deployment path. Do not add a second
+# cluster-equivalent application topology here. Never use real patient data.
+# Environment-file values remain local and are never rendered into this file.
 services:
+  medplum-postgres:
+    image: quay.io/carewright/postgres:16
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:5432:5432
+    environment:
+      POSTGRES_USER: medplum
+      POSTGRES_PASSWORD: medplum
+    command:
+    - postgres
+    - -c
+    - listen_addresses=*
+    - -c
+    - statement_timeout=60000
+    - -c
+    - default_transaction_isolation=REPEATABLE READ
+    - -c
+    - shared_preload_libraries=pg_stat_statements,auto_explain
+    volumes:
+    - medplum-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -U medplum
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  medplum-redis:
+    image: quay.io/carewright/redis:7
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:6379:6379
+    command: redis-server --requirepass medplum
+    healthcheck:
+      test:
+      - CMD
+      - redis-cli
+      - -a
+      - medplum
+      - ping
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  medplum-server:
+    image: quay.io/carewright/medplum-server:5.1.27
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:8103:8103
+    depends_on:
+      medplum-postgres:
+        condition: service_healthy
+      medplum-redis:
+        condition: service_healthy
+    environment:
+      MEDPLUM_PORT: '8103'
+      MEDPLUM_BASE_URL: http://localhost:8103/
+      MEDPLUM_APP_BASE_URL: http://localhost:3002/
+      MEDPLUM_STORAGE_BASE_URL: http://localhost:8103/storage/
+      MEDPLUM_DATABASE_HOST: medplum-postgres
+      MEDPLUM_DATABASE_PORT: '5432'
+      MEDPLUM_DATABASE_DBNAME: medplum
+      MEDPLUM_DATABASE_USERNAME: medplum
+      MEDPLUM_DATABASE_PASSWORD: medplum
+      MEDPLUM_REDIS_HOST: medplum-redis
+      MEDPLUM_REDIS_PORT: '6379'
+      MEDPLUM_REDIS_PASSWORD: medplum
+      MEDPLUM_BINARY_STORAGE: file:./binary/
+      MEDPLUM_SUPPORT_EMAIL: '"CareView EHR" <support@example.com>'
+      MEDPLUM_GOOGLE_CLIENT_ID: ''
+      MEDPLUM_GOOGLE_CLIENT_SECRET: ''
+      MEDPLUM_RECAPTCHA_SITE_KEY: ''
+      MEDPLUM_RECAPTCHA_SECRET_KEY: ''
+      MEDPLUM_MAX_JSON_SIZE: 5mb
+      MEDPLUM_MAX_BATCH_SIZE: 50mb
+      MEDPLUM_RATE_LIMITS_ENABLED: 'false'
+      MEDPLUM_BOT_LAMBDA_ROLE_ARN: ''
+      MEDPLUM_BOT_LAMBDA_LAYER_NAME: medplum-bot-layer
+      MEDPLUM_VM_CONTEXT_BOTS_ENABLED: 'true'
+      MEDPLUM_DEFAULT_BOT_RUNTIME_VERSION: vmcontext
+      MEDPLUM_ALLOWED_ORIGINS: '*'
+      MEDPLUM_INTROSPECTION_ENABLED: 'true'
+      MEDPLUM_SHUTDOWN_TIMEOUT_MILLISECONDS: '30000'
+    volumes:
+    - ./mock-EHR/deploy/medplum.config.json:/usr/src/medplum/medplum.config.json:ro
+    healthcheck:
+      test:
+      - CMD
+      - node
+      - -e
+      - fetch('http://localhost:8103/healthcheck').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+  medplum-loader:
+    image: localhost/slice-local_medplum-loader:latest
+    build:
+      context: ./mock-EHR
+      dockerfile: deploy/Containerfile.loader
+    env_file:
+    - ./mock-EHR/deploy/.env
+    depends_on:
+      medplum-server:
+        condition: service_healthy
+    environment:
+      MEDPLUM_BASE_URL: http://medplum-server:8103
+      DATA_DIR: /data
+      SMART_CONFIG_DIR: /config
+      FHIR_ENV_DIR: /config
+      MEDPLUM_SKIP_LOAD: ${MEDPLUM_SKIP_LOAD:-0}
+    volumes:
+    - ./mock-EHR/deploy/load-medplum.sh:/load-medplum.sh:ro
+    - ./mock-EHR/data:/data:ro
+    - ./.medplum:/config
+    entrypoint:
+    - /bin/bash
+    - /load-medplum.sh
+  kogito:
+    build:
+      context: ./acp-writer/decision-service
+      dockerfile: deploy/Containerfile
+    ports:
+    - 127.0.0.1:8081:8081
+    healthcheck:
+      test:
+      - CMD
+      - curl
+      - -f
+      - http://localhost:8081/q/health/ready
+      interval: 5s
+      timeout: 5s
+      retries: 20
   litellm:
+    build:
+      context: ./platform/litellm
+      dockerfile: deploy/Containerfile
+    ports:
+    - 127.0.0.1:4000:4000
+    env_file:
+    - ./platform/litellm/deploy/.env
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY must be set}
-
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.14.0
+    ports:
+    - 127.0.0.1:5000:5000
+    command:
+    - mlflow
+    - server
+    - --host
+    - 0.0.0.0
+    - --port
+    - '5000'
+    - --backend-store-uri
+    - sqlite:////mlflow/mlflow.db
+    - --artifacts-destination
+    - /mlflow/artifacts
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://localhost:5000/health')
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+    - slice-mlflow-data:/mlflow
+  acp-writer:
+    build:
+      context: .
+      dockerfile: acp-writer/deploy/Containerfile
+    ports:
+    - 127.0.0.1:8082:8082
+    depends_on:
+      kogito:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+      automation:
+        condition: service_healthy
+      litellm:
+        condition: service_started
+      medplum-server:
+        condition: service_healthy
+    environment:
+      SERVICE_TOKEN_ACP_DECISION_ENGINE: ${SERVICE_TOKEN_ACP_DECISION_ENGINE:-carewright-local-service-token-acp-decision-engine-dev-only}
+      SERVICE_TOKEN_ACP_LLM_REASONING: ${SERVICE_TOKEN_ACP_LLM_REASONING:-carewright-local-service-token-acp-llm-reasoning-dev-only}
+      SERVICE_TOKEN_ACP_FHIR_SERVER: ${SERVICE_TOKEN_ACP_FHIR_SERVER:-carewright-local-service-token-acp-fhir-server-dev-only}
+      APPROVAL_SIGNING_KEY: ${APPROVAL_SIGNING_KEY:-carewright-local-approval-signing-key-dev-only}
+      KOGITO_URL: http://kogito:8081
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      AUTOMATION_SERVICE_URL: http://automation:8080
+      AUTOMATION_SERVICE_TOKEN: ${AUTOMATION_SERVICE_TOKEN:-carewright-local-automation-dev-only}
+      ACP_JOB_STORE_DIR: /data/jobs
+      LITELLM_URL: ${SLICE_LITELLM_URL:-http://litellm:4000}
+      LITELLM_API_KEY: ${SLICE_LLM_API_KEY:?SLICE_LLM_API_KEY must be set}
+      FHIR_SERVER_URL: http://medplum-server:8103/fhir/R4
+      ACP_CAPTURE_PROMPTS: 'true'
+      ACP_REVIEWER_DISPLAY: Demo Clinician
+      ACP_RUN_ARTIFACT_DIR: /slice-run/careplans
+      LLM_MODEL: ${SLICE_LLM_MODEL:-default}
+      LLM_MAX_RETRIES: ${SLICE_LLM_MAX_RETRIES:-0}
+      MLFLOW_EXPERIMENT_NAME: ${SLICE_MLFLOW_EXPERIMENT_NAME:-slice-local}
+    env_file:
+    - path: .medplum/medplum-fhir.env
+      required: false
+    volumes:
+    - acp-job-data:/data/jobs
+    - ./working/slice-run:/slice-run
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://localhost:8082/health')
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  automation:
+    build:
+      context: .
+      dockerfile: automation/deploy/Containerfile
+    depends_on:
+      mlflow:
+        condition: service_healthy
+    environment:
+      AUTOMATION_STORE_DIR: /data
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      AUTOMATION_SERVICE_TOKEN: ${AUTOMATION_SERVICE_TOKEN:-carewright-local-automation-dev-only}
+    volumes:
+    - automation-data:/data
+    healthcheck:
+      test:
+      - CMD
+      - python
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://localhost:8080/health')
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+    - 127.0.0.1:8096:8080
   artifact-store:
     image: docker.io/chrislusf/seaweedfs:4.22
     command:
-      ["server", "-dir=/data", "-filer", "-s3", "-s3.port=9000",
-       "-s3.config=/etc/seaweedfs/s3.json",
-       "-master.volumeSizeLimitMB=512", "-volume.max=0"]
+    - server
+    - -dir=/data
+    - -filer
+    - -s3
+    - -s3.port=9000
+    - -s3.config=/etc/seaweedfs/s3.json
+    - -master.volumeSizeLimitMB=512
+    - -volume.max=0
     ports:
-      - "9000:9000"
-      - "9333:9333"
+    - 127.0.0.1:9000:9000
+    - 127.0.0.1:9333:9333
     volumes:
-      - slice-artifact-store-data:/data
-      - ./working/slice-run/s3-config.json:/etc/seaweedfs/s3.json:ro
-
-  mlflow:
-    command:
-      ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000",
-       "--backend-store-uri", "sqlite:////mlflow/mlflow.db",
-       "--artifacts-destination", "/mlflow/artifacts"]
-    volumes:
-      - slice-mlflow-data:/mlflow
-
-  cpg-ingester:
-    depends_on:
-      artifact-store:
-        condition: service_started
-    environment:
-      - ARTIFACT_STORE_URL=http://artifact-store:9000
-      - ARTIFACT_STORE_ACCESS_KEY=${SLICE_S3_ACCESS_KEY:-slice-access}
-      - ARTIFACT_STORE_SECRET_KEY=${SLICE_S3_SECRET_KEY:-slice-secret}
-
-  cpg-ingester-llm:
-    depends_on:
-      artifact-store:
-        condition: service_started
-    environment:
-      - ARTIFACT_STORE_URL=http://artifact-store:9000
-      - ARTIFACT_STORE_ACCESS_KEY=${SLICE_S3_ACCESS_KEY:-slice-access}
-      - ARTIFACT_STORE_SECRET_KEY=${SLICE_S3_SECRET_KEY:-slice-secret}
-
-  cpg-ingester-delivery:
-    depends_on:
-      artifact-store:
-        condition: service_started
-    environment:
-      - ARTIFACT_STORE_URL=http://artifact-store:9000
-      - ARTIFACT_STORE_ACCESS_KEY=${SLICE_S3_ACCESS_KEY:-slice-access}
-      - ARTIFACT_STORE_SECRET_KEY=${SLICE_S3_SECRET_KEY:-slice-secret}
-
-  acp-writer:
-    environment:
-      - ACP_RUN_ARTIFACT_DIR=/slice-run/careplans
-      - LITELLM_URL=${SLICE_LITELLM_URL:-http://litellm:4000}
-      - LLM_MODEL=${SLICE_LLM_MODEL:-default}
-      - LLM_MAX_RETRIES=${SLICE_LLM_MAX_RETRIES:-0}
-      - MLFLOW_EXPERIMENT_NAME=${SLICE_MLFLOW_EXPERIMENT_NAME:-slice-local}
-      - LITELLM_API_KEY=${SLICE_LLM_API_KEY:?SLICE_LLM_API_KEY must be set}
-    volumes:
-      - ./working/slice-run:/slice-run
-
-  automation:
-    ports:
-      - "127.0.0.1:8096:8080"
-
-  cpg-ingester-bff:
-    environment:
-      - CPG_INGESTER_MOCK_RUN_DIR=${CPG_INGESTER_MOCK_RUN_DIR:-/slice-run}
-    volumes:
-      - ./working/slice-run:/slice-run:ro
-
+    - slice-artifact-store-data:/data
+    - ./working/slice-run/s3-config.json:/etc/seaweedfs/s3.json:ro
 volumes:
-  slice-artifact-store-data:
-  slice-mlflow-data:
+  medplum-postgres-data: null
+  automation-data: null
+  acp-job-data: null
+  slice-artifact-store-data: null
+  slice-mlflow-data: null

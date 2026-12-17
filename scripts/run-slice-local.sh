@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Retained synthetic evaluation harness; not a full-system deployment path.
 # Run the local automation slice from CPG extraction through FHIR approval.
 set -euo pipefail
 
@@ -123,7 +124,7 @@ if ! podman info >/dev/null 2>&1; then
   exit 1
 fi
 PROJECT="slice-local"
-COMPOSE_SLICE=(-f "$ROOT_DIR/compose.yml" -f "$ROOT_DIR/compose.slice.yml")
+COMPOSE_SLICE=(-f "$ROOT_DIR/compose.slice.yml")
 RUN_ROOT="$ROOT_DIR/working/slice-run"
 BPMN_EVIDENCE_DIR="${SLICE_EVIDENCE_DIR:-bpmn-automation}"
 SLICE_EVIDENCE_PATH="${SLICE_EVIDENCE_PATH:-$ROOT_DIR/working/$BPMN_EVIDENCE_DIR/slice-evidence.md}"
@@ -272,7 +273,7 @@ for line in sys.stdin:
 }
 
 compose_service_names() {
-  "$INGESTER_PYTHON" - "$ROOT_DIR/compose.yml" "$ROOT_DIR/compose.slice.yml" <<'PY'
+  "$INGESTER_PYTHON" - "$ROOT_DIR/compose.slice.yml" <<'PY'
 import sys
 
 import yaml
@@ -312,11 +313,7 @@ cleanup_failed_slice() {
 }
 trap cleanup_failed_slice EXIT
 
-echo "Stopping the default compose project before starting the isolated slice stack."
-if ! env -u COMPOSE_PROJECT_NAME podman-compose down >"$RUN_ROOT/default-compose-down.log" 2>&1; then
-  cat "$RUN_ROOT/default-compose-down.log" >&2
-  exit 1
-fi
+# Only manage the explicitly named evaluation project; never stop unrelated stacks.
 if ! podman-compose "${COMPOSE_SLICE[@]}" -p "$PROJECT" down --remove-orphans >"$RUN_ROOT/slice-compose-down.log" 2>&1; then
   cat "$RUN_ROOT/slice-compose-down.log" >&2
   exit 1

@@ -51,7 +51,14 @@ The decision engine also validates and stores immutable BPMN automation template
 
 ### Automation service access
 
-The writer uses `AUTOMATION_SERVICE_URL` and `AUTOMATION_SERVICE_TOKEN` for automation publication and withdrawal, sending the token in `X-Automation-Token` without following redirects. The Compose default `carewright-local-automation-dev-only` is for local development only and must not be used as a cluster credential. The automation service's health and read-only list/get routes are unauthenticated, so this Compose-only service is intended for a trusted local network, not an untrusted shared network. The base Compose file does not publish its port; the local slice binds it to `127.0.0.1:8096`.
+The writer uses `AUTOMATION_SERVICE_URL` and `AUTOMATION_SERVICE_TOKEN` for
+automation publication and withdrawal, sending the token in `X-Automation-Token`
+without following redirects. The retained synthetic slice harness uses
+`carewright-local-automation-dev-only` as a development default and binds the
+receiver to `127.0.0.1:8096`; never use that value as a cluster credential.
+The receiver's health and read-only list/get routes are unauthenticated, so keep
+it on a trusted local network. The application operator does not deploy this
+separate service. See [automation configuration](../docs/automation.md).
 
 ## Getting Started
 
@@ -105,9 +112,10 @@ match a configured scheme, host, and effective port. Missing configuration or
 a disallowed callback returns HTTP 400 before background work starts; callback
 delivery rechecks the origin and never follows redirects.
 
-`compose.orchestrated.yml` sets `http://sonataflow-devmode:8080` on each async
-service. Operator-managed deployments also need their workflow Service origin
-in this variable; the operator wiring is delivered separately in Track B6.
+The operator derives `WORKFLOW_CALLBACK_ORIGIN` from the pipeline's workflow
+Service URL and configures its async processing components. For independent
+component development, configure this explicitly for your reachable workflow;
+do not reuse another deployment's origin.
 
 ## API Contract
 
@@ -299,45 +307,26 @@ MLflow tracing via `mlflow.langchain.autolog()` + `mlflow.fastapi.autolog()`. Se
 
 ## Cluster Deployment
 
-See [`deploy/README.md`](../deploy/README.md) for the full cluster deployment guide.
+Use the [operator deployment guide](../carewright-operator/README.md), not a
+component deployment wrapper. Set image references on the `CarePlanWriter` CR;
+see [building component images](../docs/component-images.md) for individual
+Containerfiles and build contexts. Building/pushing an image does not change a
+running deployment.
 
-### Quick reference
-
-```bash
-# Full deploy (builds + Helm + OpenShell sandboxes)
-acp-writer/deploy/deploy.sh --config deploy/config/cluster.env
-
-# Redeploy without rebuilding images
-acp-writer/deploy/deploy.sh --skip-build --tag <sha> --config deploy/config/cluster.env
-
-# Deploy with Helm-managed pods instead of OpenShell sandboxes
-acp-writer/deploy/deploy.sh --skip-openshell --config deploy/config/cluster.env
-
-# Verify
-acp-writer/deploy/verify.sh --config deploy/config/cluster.env
-
-# Teardown (preserves Secrets and ImageStreams)
-acp-writer/deploy/teardown.sh --config deploy/config/cluster.env
-```
-
-### Pod-split architecture
-
-In cluster mode (`openshellMode: true`), acp-writer runs as 5 OpenShell sandboxes + 1 Helm pod:
-
-| Sandbox/Pod | Service | Role |
-|---|---|---|
-| `sb-patient-data` | `acp-patient-data` | IPS scanning, condition extraction |
-| `sb-llm-reasoning` | `acp-llm-reasoning` | DMN input resolution, composition, recommendations |
-| `sb-decision-engine` | `acp-decision-engine` | DMN evaluation (thin wrapper) |
-| `sb-fhir-generation` | `acp-fhir-generation` | FHIR bundle generation |
-| `sb-fhir-server` | `acp-fhir-server` | Care plan storage, FHIR write |
-| `acp-ui` (Helm) | `acp-ui` | Web UI |
-
-The Kogito decision service (`cpg-decision-svc-decision-service`) runs as a separate Helm deployment.
+The operator reconciles processing sandboxes for patient-data, llm-reasoning,
+decision-engine, fhir-generation, fhir-server, MCP, and the Kogito decision-service
+runtime, plus regular BFF/UI Deployments and Services. It derives internal URLs
+from the generated resources and exposes the UI through Route or HTTPS Ingress.
+Configure external inference, embeddings, EHR/FHIR, SMART registration, and
+observability explicitly; they are not installed by the writer CR.
 
 ### SonataFlow workflow
 
-The `acpwriter` SonataFlow workflow orchestrates the pipeline: ScanPatient → ResolveGuidelines → ExecuteDMN → RetrieveRecommendations → ComposePlan → GenerateBundle → ReviewFHIR → WritePlan. The workflow and its props CM (`acpwriter-props.yaml`) are applied automatically by `deploy.sh`.
+The writer's SonataFlow workflow orchestrates ScanPatient → ResolveGuidelines →
+ExecuteDMN → RetrieveRecommendations → ComposePlan → GenerateBundle → ReviewFHIR →
+WritePlan. The operator creates its workflow and properties ConfigMap from the
+component-owned sources and embedded copies. Do not manually apply those
+source manifests over generated resources.
 
 The **Conflict Analyst** is not a separate SonataFlow state — it runs inside the `ComposePlan` step (the llm-reasoning pod's `/api/v1/compose` / `/api/v1/compose-async`), right after the brief-review loop converges, mirroring the monolith ordering. The conflicts it detects are annotated onto the planning brief, which flows unchanged into `GenerateBundle` where the conflict Provenances are emitted. This keeps conflict detection on the split/cluster path without a workflow change.
 
@@ -357,4 +346,4 @@ The callback creates an eight-hour patient session. Browser requests include its
 
 Internal callers send the receiver's `X-Service-Token`. Reviews require the displayed `reviewRound` and `artifactRevision`. `/api/v1/write` and status activation require `approval_ref`, `fhir_bundle_ref` and the workflow instance `careplan_id`; a service token, inline bundle or `approved=true` alone cannot publish. Provision `APPROVAL_SIGNING_KEY` only to the BFF and FHIR publication service in this pipeline. MCP generation produces drafts. See [security](../docs/security.md) for deployment wiring, accepted gaps and rotation.
 
-The BFF separately requires `SESSION_SIGNING_KEY` for sessions, launch states and signed run metadata. It must differ from `APPROVAL_SIGNING_KEY`. Local BFF/browser development uses `compose.yml` with `compose.orchestrated.yml`; its default tokens and keys are localhost-only synthetic development values. Run the Medplum loader before recreating the BFF to read `.medplum/smart-client.env`.
+The BFF separately requires `SESSION_SIGNING_KEY` for sessions, launch states and signed run metadata. It must differ from `APPROVAL_SIGNING_KEY`. For application deployments, use the [operator-managed session and credential configuration](../carewright-operator/docs/managed-application-security.md). For independent BFF/browser development, supply your own local credentials and reachable dependencies, configure the exact browser origin, and bind development listeners to loopback. When using the Medplum development fixture, run its loader first and load the generated `.medplum/smart-client.env` into the BFF environment; never commit that file. The retained synthetic slice harness is an evaluation tool, not a browser deployment path. See the [deployment migration note](../docs/deployment-migration.md).

@@ -156,7 +156,31 @@ Set `SESSION_TTL_HOURS` for writer expiry (`CPG_SESSION_TTL_HOURS` for ingester)
 
 Both pipelines must reference the same `carewright-service-tokens` Secret in a namespace to interoperate. This shared Secret is a perimeter control only; it does not separate authorized components from one another. Copy `smart-client-credentials`, created by the mock-EHR loader, into the writer namespace before referencing it. The SMART credential field is a plain `secretRef`, without a provider `type`.
 
-Compose defaults are synthetic-data, localhost-only credentials, with distinct values per receiver and signing purpose. Never use them on a cluster or expose the ports to peers. Use the orchestrated profile for the BFF/browser path. Run the Medplum loader first, then recreate the writer BFF so it reads `.medplum/smart-client.env`; no SMART file is mounted into a UI. Direct IPS remains off unless `ACP_ALLOW_DIRECT_IPS=true` is explicitly set, and the flag is honoured only with a localhost `ACP_PUBLIC_ORIGIN`: it creates a patient session without the EHR, so a cluster deployment that sets it does not start. The ingester's `CPG_DEV_AUTO_SESSION` (an operator session without a launch link, mock mode only) follows the same rule: the ingester BFF refuses to start with it unless `CPG_PUBLIC_ORIGIN` is a localhost origin. Configure the mock-EHR OAuth page's redirect allowlist with exact origins (comma-separated); an empty list refuses all callbacks. Only `/api/v1/launch/callback` is accepted, without credentials, query or fragment. On a cluster the allowlist is a deploy-time value that the UI reads from `/config.json`. `mock-EHR/deploy/deploy.sh` settles one writer origin (`SMART_WRITER_ORIGIN`, default `https://acp-ui-<NAMESPACE>.<CLUSTER_DOMAIN>`) and uses it for both the SMART client the loader registers and the allowlist, so the two cannot drift; `SMART_REDIRECT_ORIGINS` may add origins but must include it. This configures the EHR side only; the launch completes against a writer BFF that holds the SMART client credentials and the same public origin, which is the operator-managed writer. The script/Helm deployment does not deliver the service tokens, signing keys or SMART settings to the writer. a value supplied there replaces anything compiled into the image, so published images need no rebuild. For local compose, where no `/config.json` is mounted, the `VITE_SMART_REDIRECT_ORIGINS` build argument applies.
+The retained slice harness uses synthetic-data development credentials, not
+cluster credentials or a supported BFF/browser installation. Never expose those
+fixtures to peers or use real patient data. For independent BFF development, run
+the Medplum loader first and load its local credential file only into the writer
+backend; no SMART file belongs in a UI.
+
+Direct IPS remains off unless `ACP_ALLOW_DIRECT_IPS=true` is explicitly set, and
+that flag is honoured only with a localhost `ACP_PUBLIC_ORIGIN`: it creates a
+patient session without the EHR, so a cluster deployment that sets it does not
+start. The ingester's `CPG_DEV_AUTO_SESSION` follows the same rule and works only
+in mock mode with a localhost `CPG_PUBLIC_ORIGIN`.
+
+Configure the mock-EHR OAuth page's redirect allowlist with exact origins
+(comma-separated); an empty list refuses all callbacks. Only
+`/api/v1/launch/callback` is accepted, without credentials, query, or fragment.
+The retained EHR prerequisite chart takes `acpWriterOrigin`, which must be the
+operator-managed writer's actual browser origin. It drives both the SMART
+client the loader registers and the default redirect allowlist;
+`mockEhrApp.smartRedirectOrigins` may add origins but must include it. Supply
+matching writer `spec.smart` settings, credentials, and write-target issuers.
+The allowlist is read from `/config.json`; a supplied value replaces the compiled
+fallback and an empty/malformed value refuses all callbacks. For independent
+UI development without that file, `VITE_SMART_REDIRECT_ORIGINS` is the build-time
+fallback. After a loader run, verify successful Secret refresh and explicitly
+restart BFF consumers; no legacy shell wrapper handles that lifecycle now.
 
 **First B9 gate:** run `python3 tests/security/credential-digest-probe.py --namespace <ns> --pod <sb-pod> --secret carewright-service-tokens --key SERVICE_TOKEN_ACP_FHIR_SERVER --env SERVICE_TOKEN_ACP_FHIR_SERVER`, and repeat for `APPROVAL_SIGNING_KEY` using `carewright-approval-signing-key` and each service-token consumer. It prints only SHA-256 digests. A mismatch or absent variable blocks deployment: credential-only OpenShell providers may supply egress placeholders, which cannot serve as inbound tokens or HMAC keys. Do not put credentials in `SandboxRequest.spec.env` or `OPENSHELL_USER_ENVIRONMENT`.
 

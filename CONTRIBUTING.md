@@ -13,7 +13,7 @@ This project follows the [Contributor Covenant v2.1](https://www.contributor-cov
 - **Component independence:** Do not add cross-component dependencies unless the contract goes through `shared/`. cpg-ingester must not import from acp-writer or vice versa.
 - **Standards over proprietary:** Prefer standard interfaces (MCP, REST, FHIR, DMN, BPMN) over proprietary integrations.
 - **Security:** This project handles clinical data. Do not introduce OWASP top 10 vulnerabilities. API keys and credentials go in `.env` files (gitignored), never in source code.
-- **Container tooling:** Use Podman (preferred) or Docker. Compose files use the standard `compose.yml` format compatible with both.
+- **Deployment:** Use the [operator-managed path](carewright-operator/README.md) for application deployments. Podman or Docker can [build individual component images](docs/component-images.md); do not add a competing full-system Compose deployment. The explicitly selected slice Compose harness is retained for synthetic evaluation only; see the [migration note](docs/deployment-migration.md).
 
 ## Development Setup
 

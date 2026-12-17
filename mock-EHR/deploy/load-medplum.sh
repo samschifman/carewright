@@ -2,7 +2,7 @@
 # Load patient data and configure a Medplum server for the mock-EHR demo.
 #
 # This script is environment-agnostic: it takes MEDPLUM_BASE_URL as input
-# and works identically in local podman-compose and OpenShift (as a Job).
+# and works in synthetic evaluation containers and Kubernetes/OpenShift Jobs.
 #
 # What it does:
 #   1. Waits for the Medplum server to be healthy
@@ -353,7 +353,7 @@ fi
 
 log "Registered acp-writer SMART app"
 
-# Legacy file-based config (kept for local dev / compose.yml)
+# File-based config retained for the synthetic slice/component evaluation harness
 SMART_CONFIG_DIR="${SMART_CONFIG_DIR:-}"
 if [ -n "$SMART_CONFIG_DIR" ] && [ -n "$CLIENT_ID" ]; then
   (umask 077; printf 'SMART_CLIENT_ID=%s\nSMART_CLIENT_SECRET=%s\n' "$CLIENT_ID" "$CLIENT_SECRET" > "$SMART_CONFIG_DIR/smart-client.env")

@@ -1,0 +1,55 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20211108/MODEL/" id="gestational-diabetes-diagnosis" name="Gestational Diabetes Diagnosis" namespace="https://redhat.com/cpg-to-acp/dmn/gestational-diabetes-diagnosis">
+  <inputData id="in0" name="Fasting Plasma Glucose">
+    <description>Fasting Plasma Glucose (mmol/litre)</description>
+    <variable id="v0" name="Fasting Plasma Glucose" typeRef="number"/>
+  </inputData>
+  <inputData id="in1" name="Two Hour Plasma Glucose">
+    <description>Two Hour Plasma Glucose (mmol/litre)</description>
+    <variable id="v1" name="Two Hour Plasma Glucose" typeRef="number"/>
+  </inputData>
+  <decision id="decision_gestational-diabetes-diagnosis" name="Gestational Diabetes Diagnosis">
+    <variable id="result" name="Gestational Diabetes Diagnosis" typeRef="string"/>
+    <informationRequirement id="ir0">
+      <requiredInput href="#in0"/>
+    </informationRequirement>
+    <informationRequirement id="ir1">
+      <requiredInput href="#in1"/>
+    </informationRequirement>
+    <decisionTable id="table_gestational-diabetes-diagnosis" hitPolicy="UNIQUE">
+      <input id="col0">
+        <inputExpression id="exp0" typeRef="number">
+          <text><![CDATA[Fasting Plasma Glucose]]></text>
+        </inputExpression>
+      </input>
+      <input id="col1">
+        <inputExpression id="exp1" typeRef="number">
+          <text><![CDATA[Two Hour Plasma Glucose]]></text>
+        </inputExpression>
+      </input>
+      <output id="output" name="Diagnosis" typeRef="string"/>
+      <rule id="rule_1">
+        <inputEntry id="r1i0">
+          <text><![CDATA[>= 5.6]]></text>
+        </inputEntry>
+        <inputEntry id="r1i1">
+          <text><![CDATA[-]]></text>
+        </inputEntry>
+        <outputEntry id="r1o">
+          <text><![CDATA["Gestational diabetes"]]></text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_2">
+        <inputEntry id="r2i0">
+          <text><![CDATA[< 5.6]]></text>
+        </inputEntry>
+        <inputEntry id="r2i1">
+          <text><![CDATA[>= 7.8]]></text>
+        </inputEntry>
+        <outputEntry id="r2o">
+          <text><![CDATA["Gestational diabetes"]]></text>
+        </outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

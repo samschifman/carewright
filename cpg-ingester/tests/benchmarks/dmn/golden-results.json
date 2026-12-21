@@ -1,0 +1,950 @@
+{
+  "evaluator": "1fc50fc548466ed8e2f0363790c9861c425cf162",
+  "engine_source": "1fc50fc548466ed8e2f0363790c9861c425cf162",
+  "sha256": {
+    "tests/benchmarks/dmn/track-d/corpus.yaml": "37b3f39f3eefd27c4dd03855827bb03cc5206861a65867ade6ca7b3d5bc5bafa",
+    "tests/benchmarks/dmn/corpus.yaml": "906b62acfdf09355db111083056da0abd701f310d863aa96421a45daa5e2b89a",
+    "tests/benchmarks/dmn/replay_goldens.py": "4b1513bfb01add5edf244e2faa9d361d8c7e055c9014530b20307182af28d9e1",
+    "tests/benchmarks/dmn/compile_check.py": "1a368f312475e3a2a7c95612cfc3bbf2031b7f292464fc54a69264ee02a754ad",
+    "data/atp-iii-cholesterol-cpg.md": "911864237641cb3bbf8abf2a0bf17a1830b7677fe320e6d2f8002865ee8d6999",
+    "data/golden/total-cholesterol-classification.dmn": "208f42ccced147b89844c0e75a43e3aeb86b5a2b16db49f68f309c9b3e4b5dd6",
+    "data/golden/hdl-cholesterol-classification.dmn": "82712f65c7b9541693a9a3a23a854236e618b5ef21b79ab0be1ba24849eea52c",
+    "data/nice-ng136.md": "cea218f591a4cb11b9b159a947fa90c9b60d03204f1d964002dcc541ab5e30fb",
+    "data/golden/confirmation-fallback.dmn": "70f8606b383b3189922e59f17e3c4eea0134f085bd1219b522def3f5dfeedbaa",
+    "data/golden/waking-average-target.dmn": "a540edaf40d6daa2c0012d45e187953585220120323f581cecaf0df0ae008d15",
+    "data/nice-ng3.md": "beba407b8b6563495cfc34652756bf0b27d200951a7ef5d8dad7b49c4017db2a",
+    "data/golden/gestational-diabetes-diagnosis.dmn": "506adf5831dfc80f22677b1703b6cb6b704a7d40464199dd72a65fc27b588453",
+    "data/golden/postnatal-fasting-plasma-glucose.dmn": "375727258ffee790eca843b1f07edf1159ceb193034161f1304454ba4d5361ec",
+    "data/golden/postnatal-hba1c.dmn": "ab1d3c7a22dd3882991282cec4e88a232af453c1377ac839fa09bf6a1b7c68db"
+  },
+  "models": [
+    {
+      "corpus": "atp_iii",
+      "id": "total-cholesterol-classification",
+      "schema_errors": [],
+      "lint_errors": [],
+      "lint_warnings": [],
+      "validation": {
+        "status": "COMPILE_OK",
+        "http_status": 200,
+        "messages": [
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Total Cholesterol Classification' should not have output name",
+            "source_id": "output_category"
+          },
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Total Cholesterol Classification' should not have an output type reference",
+            "source_id": "output_category"
+          },
+          {
+            "severity": "INFO",
+            "text": "Decision Table Analysis of table 'Total Cholesterol Classification' finished with no messages to be reported.",
+            "source_id": "dt_total_cholesterol_classification"
+          }
+        ],
+        "detail": "",
+        "outputs": null
+      },
+      "cases": [
+        {
+          "case_id": "atp-iii-total-cholesterol-classification-199",
+          "source_line": 230,
+          "inputs": {
+            "Total Cholesterol": 199
+          },
+          "expect": {
+            "Category": "Desirable"
+          },
+          "rationale": "199 is below the 200 cutoff.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Total Cholesterol Classification": "Desirable"
+            }
+          },
+          "normalized": {
+            "Category": "Desirable"
+          },
+          "match": true
+        },
+        {
+          "case_id": "atp-iii-total-cholesterol-classification-200",
+          "source_line": 231,
+          "inputs": {
+            "Total Cholesterol": 200
+          },
+          "expect": {
+            "Category": "Borderline high"
+          },
+          "rationale": "200 is the inclusive lower endpoint.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Total Cholesterol Classification": "Borderline high"
+            }
+          },
+          "normalized": {
+            "Category": "Borderline high"
+          },
+          "match": true
+        },
+        {
+          "case_id": "atp-iii-total-cholesterol-classification-239",
+          "source_line": 231,
+          "inputs": {
+            "Total Cholesterol": 239
+          },
+          "expect": {
+            "Category": "Borderline high"
+          },
+          "rationale": "239 is the last integer in the stated band.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Total Cholesterol Classification": "Borderline high"
+            }
+          },
+          "normalized": {
+            "Category": "Borderline high"
+          },
+          "match": true
+        },
+        {
+          "case_id": "atp-iii-total-cholesterol-classification-240",
+          "source_line": 232,
+          "inputs": {
+            "Total Cholesterol": 240
+          },
+          "expect": {
+            "Category": "High"
+          },
+          "rationale": "240 meets the inclusive high cutoff.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Total Cholesterol Classification": "High"
+            }
+          },
+          "normalized": {
+            "Category": "High"
+          },
+          "match": true
+        }
+      ]
+    },
+    {
+      "corpus": "atp_iii",
+      "id": "hdl-cholesterol-classification",
+      "schema_errors": [],
+      "lint_errors": [],
+      "lint_warnings": [],
+      "validation": {
+        "status": "COMPILE_OK",
+        "http_status": 200,
+        "messages": [
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'HDL Cholesterol Classification' should not have output name",
+            "source_id": "output_category"
+          },
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'HDL Cholesterol Classification' should not have an output type reference",
+            "source_id": "output_category"
+          },
+          {
+            "severity": "INFO",
+            "text": "Decision Table Analysis of table 'HDL Cholesterol Classification' finished with no messages to be reported.",
+            "source_id": "dt_hdl_cholesterol_classification"
+          }
+        ],
+        "detail": "",
+        "outputs": null
+      },
+      "cases": [
+        {
+          "case_id": "atp-iii-hdl-cholesterol-classification-39",
+          "source_line": 234,
+          "inputs": {
+            "HDL Cholesterol": 39
+          },
+          "expect": {
+            "Category": "Low"
+          },
+          "rationale": "39 is below the 40 cutoff.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "HDL Cholesterol Classification": "Low"
+            }
+          },
+          "normalized": {
+            "Category": "Low"
+          },
+          "match": true
+        },
+        {
+          "case_id": "atp-iii-hdl-cholesterol-classification-60",
+          "source_line": 235,
+          "inputs": {
+            "HDL Cholesterol": 60
+          },
+          "expect": {
+            "Category": "High"
+          },
+          "rationale": "60 meets the inclusive high cutoff.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "HDL Cholesterol Classification": "High"
+            }
+          },
+          "normalized": {
+            "Category": "High"
+          },
+          "match": true
+        }
+      ]
+    },
+    {
+      "corpus": "ng136",
+      "id": "confirmation-fallback",
+      "schema_errors": [],
+      "lint_errors": [],
+      "lint_warnings": [],
+      "validation": {
+        "status": "COMPILE_OK",
+        "http_status": 200,
+        "messages": [
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Confirmation Fallback' should not have output name",
+            "source_id": "output"
+          },
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Confirmation Fallback' should not have an output type reference",
+            "source_id": "output"
+          },
+          {
+            "severity": "WARN",
+            "text": "Gap detected: [ false, false ]",
+            "source_id": "table_confirmation-fallback"
+          }
+        ],
+        "detail": "",
+        "outputs": null
+      },
+      "cases": [
+        {
+          "case_id": "ng136-confirmation-fallback-true-false",
+          "source_line": 1,
+          "inputs": {
+            "ABPM Unsuitable": true,
+            "ABPM Intolerable": false
+          },
+          "expect": {
+            "Offer": "HBPM"
+          },
+          "rationale": "Unsuitability alone warrants offering HBPM.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Confirmation Fallback": "HBPM"
+            }
+          },
+          "normalized": {
+            "Offer": "HBPM"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng136-confirmation-fallback-true-true",
+          "source_line": 1,
+          "inputs": {
+            "ABPM Unsuitable": true,
+            "ABPM Intolerable": true
+          },
+          "expect": {
+            "Offer": "HBPM"
+          },
+          "rationale": "Unsuitability alone warrants offering HBPM.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Confirmation Fallback": "HBPM"
+            }
+          },
+          "normalized": {
+            "Offer": "HBPM"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng136-confirmation-fallback-false-true",
+          "source_line": 1,
+          "inputs": {
+            "ABPM Unsuitable": false,
+            "ABPM Intolerable": true
+          },
+          "expect": {
+            "Offer": "HBPM"
+          },
+          "rationale": "Inability to tolerate ABPM independently triggers HBPM.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Confirmation Fallback": "HBPM"
+            }
+          },
+          "normalized": {
+            "Offer": "HBPM"
+          },
+          "match": true
+        }
+      ]
+    },
+    {
+      "corpus": "ng136",
+      "id": "waking-average-target",
+      "schema_errors": [],
+      "lint_errors": [],
+      "lint_warnings": [],
+      "validation": {
+        "status": "COMPILE_OK",
+        "http_status": 200,
+        "messages": [
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Waking Average Target' should not have output name",
+            "source_id": "output"
+          },
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Waking Average Target' should not have an output type reference",
+            "source_id": "output"
+          },
+          {
+            "severity": "INFO",
+            "text": "Decision Table Analysis of table 'Waking Average Target' finished with no messages to be reported.",
+            "source_id": "table_waking-average-target"
+          }
+        ],
+        "detail": "",
+        "outputs": null
+      },
+      "cases": [
+        {
+          "case_id": "ng136-waking-average-target-79",
+          "source_line": 2,
+          "inputs": {
+            "Adult Age": 79
+          },
+          "expect": {
+            "Target": "Below 135/85 mmHg"
+          },
+          "rationale": "Under 80 uses the lower waking average target.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Waking Average Target": "Below 135/85 mmHg"
+            }
+          },
+          "normalized": {
+            "Target": "Below 135/85 mmHg"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng136-waking-average-target-80",
+          "source_line": 2,
+          "inputs": {
+            "Adult Age": 80
+          },
+          "expect": {
+            "Target": "Below 145/85 mmHg"
+          },
+          "rationale": "The older group starts at 80 inclusive.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Waking Average Target": "Below 145/85 mmHg"
+            }
+          },
+          "normalized": {
+            "Target": "Below 145/85 mmHg"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng136-waking-average-target-81",
+          "source_line": 2,
+          "inputs": {
+            "Adult Age": 81
+          },
+          "expect": {
+            "Target": "Below 145/85 mmHg"
+          },
+          "rationale": "The older group starts at 80 inclusive.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Waking Average Target": "Below 145/85 mmHg"
+            }
+          },
+          "normalized": {
+            "Target": "Below 145/85 mmHg"
+          },
+          "match": true
+        }
+      ]
+    },
+    {
+      "corpus": "ng3",
+      "id": "gestational-diabetes-diagnosis",
+      "schema_errors": [],
+      "lint_errors": [],
+      "lint_warnings": [],
+      "validation": {
+        "status": "COMPILE_OK",
+        "http_status": 200,
+        "messages": [
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Gestational Diabetes Diagnosis' should not have output name",
+            "source_id": "output"
+          },
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Gestational Diabetes Diagnosis' should not have an output type reference",
+            "source_id": "output"
+          },
+          {
+            "severity": "WARN",
+            "text": "Gap detected: [ <5.6, <7.8 ]",
+            "source_id": "table_gestational-diabetes-diagnosis"
+          }
+        ],
+        "detail": "",
+        "outputs": null
+      },
+      "cases": [
+        {
+          "case_id": "ng3-gestational-diabetes-diagnosis-5.6-7.7",
+          "source_line": 1,
+          "inputs": {
+            "Fasting Plasma Glucose": 5.6,
+            "Two Hour Plasma Glucose": 7.7
+          },
+          "expect": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "rationale": "Fasting at or above 5.6 suffices regardless of the two-hour result.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Gestational Diabetes Diagnosis": "Gestational diabetes"
+            }
+          },
+          "normalized": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-gestational-diabetes-diagnosis-5.6-7.8",
+          "source_line": 1,
+          "inputs": {
+            "Fasting Plasma Glucose": 5.6,
+            "Two Hour Plasma Glucose": 7.8
+          },
+          "expect": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "rationale": "Fasting at or above 5.6 suffices regardless of the two-hour result.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Gestational Diabetes Diagnosis": "Gestational diabetes"
+            }
+          },
+          "normalized": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-gestational-diabetes-diagnosis-5.7-7.9",
+          "source_line": 1,
+          "inputs": {
+            "Fasting Plasma Glucose": 5.7,
+            "Two Hour Plasma Glucose": 7.9
+          },
+          "expect": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "rationale": "Fasting at or above 5.6 suffices regardless of the two-hour result.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Gestational Diabetes Diagnosis": "Gestational diabetes"
+            }
+          },
+          "normalized": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-gestational-diabetes-diagnosis-5.5-7.8",
+          "source_line": 1,
+          "inputs": {
+            "Fasting Plasma Glucose": 5.5,
+            "Two Hour Plasma Glucose": 7.8
+          },
+          "expect": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "rationale": "Two-hour glucose meets 7.8 even though fasting is below threshold.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Gestational Diabetes Diagnosis": "Gestational diabetes"
+            }
+          },
+          "normalized": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-gestational-diabetes-diagnosis-5.5-7.9",
+          "source_line": 1,
+          "inputs": {
+            "Fasting Plasma Glucose": 5.5,
+            "Two Hour Plasma Glucose": 7.9
+          },
+          "expect": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "rationale": "Two-hour glucose meets 7.8 even though fasting is below threshold.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Gestational Diabetes Diagnosis": "Gestational diabetes"
+            }
+          },
+          "normalized": {
+            "Diagnosis": "Gestational diabetes"
+          },
+          "match": true
+        }
+      ]
+    },
+    {
+      "corpus": "ng3",
+      "id": "postnatal-fasting-plasma-glucose",
+      "schema_errors": [],
+      "lint_errors": [],
+      "lint_warnings": [],
+      "validation": {
+        "status": "COMPILE_OK",
+        "http_status": 200,
+        "messages": [
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Postnatal Fasting Plasma Glucose' should not have output name",
+            "source_id": "output"
+          },
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Postnatal Fasting Plasma Glucose' should not have an output type reference",
+            "source_id": "output"
+          },
+          {
+            "severity": "WARN",
+            "text": "Gap detected: [ ( 6.9 .. 7.0 ) ]",
+            "source_id": "table_postnatal-fasting-plasma-glucose"
+          }
+        ],
+        "detail": "",
+        "outputs": null
+      },
+      "cases": [
+        {
+          "case_id": "ng3-postnatal-fasting-plasma-glucose-5.9",
+          "source_line": 2,
+          "inputs": {
+            "Fasting Plasma Glucose": 5.9
+          },
+          "expect": {
+            "Interpretation": "Low probability of current diabetes"
+          },
+          "rationale": "Below 6.0 indicates low current probability.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal Fasting Plasma Glucose": "Low probability of current diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "Low probability of current diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-fasting-plasma-glucose-6.0",
+          "source_line": 2,
+          "inputs": {
+            "Fasting Plasma Glucose": 6.0
+          },
+          "expect": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "rationale": "The stated high-risk band spans 6.0 through 6.9 at reported precision.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal Fasting Plasma Glucose": "High risk of developing type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-fasting-plasma-glucose-6.5",
+          "source_line": 2,
+          "inputs": {
+            "Fasting Plasma Glucose": 6.5
+          },
+          "expect": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "rationale": "The stated high-risk band spans 6.0 through 6.9 at reported precision.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal Fasting Plasma Glucose": "High risk of developing type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-fasting-plasma-glucose-6.9",
+          "source_line": 2,
+          "inputs": {
+            "Fasting Plasma Glucose": 6.9
+          },
+          "expect": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "rationale": "The stated high-risk band spans 6.0 through 6.9 at reported precision.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal Fasting Plasma Glucose": "High risk of developing type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-fasting-plasma-glucose-7.0",
+          "source_line": 2,
+          "inputs": {
+            "Fasting Plasma Glucose": 7.0
+          },
+          "expect": {
+            "Interpretation": "Likely type 2 diabetes"
+          },
+          "rationale": "The upper band begins at 7.0 inclusive.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal Fasting Plasma Glucose": "Likely type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "Likely type 2 diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-fasting-plasma-glucose-7.1",
+          "source_line": 2,
+          "inputs": {
+            "Fasting Plasma Glucose": 7.1
+          },
+          "expect": {
+            "Interpretation": "Likely type 2 diabetes"
+          },
+          "rationale": "The upper band begins at 7.0 inclusive.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal Fasting Plasma Glucose": "Likely type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "Likely type 2 diabetes"
+          },
+          "match": true
+        }
+      ]
+    },
+    {
+      "corpus": "ng3",
+      "id": "postnatal-hba1c",
+      "schema_errors": [],
+      "lint_errors": [],
+      "lint_warnings": [],
+      "validation": {
+        "status": "COMPILE_OK",
+        "http_status": 200,
+        "messages": [
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Postnatal HbA1c' should not have output name",
+            "source_id": "output"
+          },
+          {
+            "severity": "WARN",
+            "text": "Decision table with single output on node 'Postnatal HbA1c' should not have an output type reference",
+            "source_id": "output"
+          },
+          {
+            "severity": "WARN",
+            "text": "Gap detected: [ ( 47 .. 48 ) ]",
+            "source_id": "table_postnatal-hba1c"
+          }
+        ],
+        "detail": "",
+        "outputs": null
+      },
+      "cases": [
+        {
+          "case_id": "ng3-postnatal-hba1c-38",
+          "source_line": 3,
+          "inputs": {
+            "HbA1c": 38
+          },
+          "expect": {
+            "Interpretation": "Low probability of current diabetes"
+          },
+          "rationale": "Below 39 indicates low current probability.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal HbA1c": "Low probability of current diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "Low probability of current diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-hba1c-39",
+          "source_line": 3,
+          "inputs": {
+            "HbA1c": 39
+          },
+          "expect": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "rationale": "The stated high-risk band spans 39 through 47 at reported precision.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal HbA1c": "High risk of developing type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-hba1c-43",
+          "source_line": 3,
+          "inputs": {
+            "HbA1c": 43
+          },
+          "expect": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "rationale": "The stated high-risk band spans 39 through 47 at reported precision.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal HbA1c": "High risk of developing type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-hba1c-47",
+          "source_line": 3,
+          "inputs": {
+            "HbA1c": 47
+          },
+          "expect": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "rationale": "The stated high-risk band spans 39 through 47 at reported precision.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal HbA1c": "High risk of developing type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "High risk of developing type 2 diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-hba1c-48",
+          "source_line": 3,
+          "inputs": {
+            "HbA1c": 48
+          },
+          "expect": {
+            "Interpretation": "Type 2 diabetes"
+          },
+          "rationale": "The upper band begins at 48 inclusive.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal HbA1c": "Type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "Type 2 diabetes"
+          },
+          "match": true
+        },
+        {
+          "case_id": "ng3-postnatal-hba1c-49",
+          "source_line": 3,
+          "inputs": {
+            "HbA1c": 49
+          },
+          "expect": {
+            "Interpretation": "Type 2 diabetes"
+          },
+          "rationale": "The upper band begins at 48 inclusive.",
+          "raw": {
+            "status": "COMPILE_OK",
+            "http_status": 200,
+            "messages": null,
+            "detail": "",
+            "outputs": {
+              "Postnatal HbA1c": "Type 2 diabetes"
+            }
+          },
+          "normalized": {
+            "Interpretation": "Type 2 diabetes"
+          },
+          "match": true
+        }
+      ]
+    }
+  ]
+}

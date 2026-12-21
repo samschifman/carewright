@@ -1,0 +1,90 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "bp-confirm",
+        "birthDate": "1974-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "office-sbp",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "8480-6",
+              "display": "Systolic blood pressure"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 148,
+          "unit": "mm[Hg]",
+          "code": "mm[Hg]",
+          "system": "http://unitsofmeasure.org"
+        },
+        "note": [
+          {
+            "text": "Office screening after seated rest. No known hypertension, no symptoms, no out-of-office results available."
+          }
+        ],
+        "subject": {
+          "reference": "Patient/bp-confirm"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "office-dbp",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "8462-4",
+              "display": "Diastolic blood pressure"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 92,
+          "unit": "mm[Hg]",
+          "code": "mm[Hg]",
+          "system": "http://unitsofmeasure.org"
+        },
+        "note": [
+          {
+            "text": "Office screening after seated rest. No known hypertension, no symptoms, no out-of-office results available."
+          }
+        ],
+        "subject": {
+          "reference": "Patient/bp-confirm"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Preventive visit history"
+        },
+        "valueString": "Office screening after seated rest. No known hypertension, no symptoms, no out-of-office results available.",
+        "subject": {
+          "reference": "Patient/bp-confirm"
+        }
+      }
+    }
+  ]
+}

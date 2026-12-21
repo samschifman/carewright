@@ -1,0 +1,46 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "gout-flare",
+        "birthDate": "1975-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "urate",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "subject": {
+          "reference": "Patient/gout-flare"
+        },
+        "code": {
+          "text": "Serum urate"
+        },
+        "valueQuantity": {
+          "value": 330,
+          "unit": "\u00b5mol/L"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Clinical history"
+        },
+        "valueString": "Acute first great toe flare today. Gout remains strongly suspected after clinician assessment. Infection assessed and considered unlikely. Acute care already arranged.",
+        "subject": {
+          "reference": "Patient/gout-flare"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "gout-titrate",
+        "birthDate": "1963-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "urate",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "subject": {
+          "reference": "Patient/gout-titrate"
+        },
+        "code": {
+          "text": "Serum urate"
+        },
+        "valueQuantity": {
+          "value": 360,
+          "unit": "\u00b5mol/L"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Clinical history"
+        },
+        "valueString": "Confirmed gout. Recently started low-dose urate-lowering therapy, tolerated. No tophi, chronic gouty arthritis or continued frequent flares.",
+        "subject": {
+          "reference": "Patient/gout-titrate"
+        }
+      }
+    }
+  ]
+}

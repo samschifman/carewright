@@ -1,0 +1,28 @@
+{
+  "case_id": "postural-drop",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "proposed-holdout",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "889553cc1cc2a5e4b88c5e075e13360fcf6c79e69fb400dce0bf0c48972d811c"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "7cda475b7bfce5751ea68fce1aed9057d653ee07bd36389833b7da6d0456aeac"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "f5c3544de4a7d02c7f839bd5c1d307ca4e6be3fff19799c46f563cef383eb350"
+    }
+  }
+}

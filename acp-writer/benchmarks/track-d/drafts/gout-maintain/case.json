@@ -1,0 +1,28 @@
+{
+  "case_id": "gout-maintain",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "tuning",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "b696c1fced9ceab7848f78fa9a4e42c0156d9be720d3f6d0179c748614d597db"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "a6f609cc111c09aa4782d576668713056cced5b79ed262fd83b0a639429326c2"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "3dcdd46637c51d7fdb5e442f639ed58d7c88733bd44c970303e0d0f90deb548a"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "model_id": "hdl-cholesterol-classification",
+    "model_name": "HDL Cholesterol Classification",
+    "inputs": {
+      "HDL Cholesterol": 39
+    },
+    "outputs": {
+      "Category": "Low"
+    },
+    "fhir_references": [
+      "Observation/hdl"
+    ],
+    "timestamp": "2026-12-02T00:00:00Z"
+  }
+]

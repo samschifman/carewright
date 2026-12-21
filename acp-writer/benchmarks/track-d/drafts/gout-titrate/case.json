@@ -1,0 +1,28 @@
+{
+  "case_id": "gout-titrate",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "tuning",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "a396be7fd372899b989e8755eb77a04d42d26dc47b5778da3868712a5e766b7f"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "4aaebf79ce851c3fd6bfe026148d695a581ffd4b4199d7e9e1fb6ebfcbcd4b5a"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "7fe55e79a2c006b65fedeae73e44d079b20325b3bcbc60a979bb6edfb8341639"
+    }
+  }
+}

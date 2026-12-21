@@ -1,0 +1,14 @@
+{
+  "contract_version": "1.1",
+  "source_cpg": "nice-ng203",
+  "recommendations": [
+    {
+      "id": "nice-ng203-acr-69",
+      "source_cpg": "nice-ng203",
+      "section": "NG203 recommendations 1.1.12\u20131.1.13",
+      "title": "Initial albuminuria assessment",
+      "content": "For initial proteinuria detection use urine ACR. At 3 to below 70 mg/mmol confirm with an early morning sample. At 70 or higher confirmation by repeat is unnecessary. A confirmed value of at least 3 indicates clinically important proteinuria.",
+      "recommendation_type": "diagnostic"
+    }
+  ]
+}

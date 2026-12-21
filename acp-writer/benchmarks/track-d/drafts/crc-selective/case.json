@@ -1,0 +1,28 @@
+{
+  "case_id": "crc-selective",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "proposed-holdout",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "12074598360cc47cd6e1a5f7a5f4fbe755d8366ea30a609bdd7438b9f6a98201"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "549d498ca395a2ad13b7bbe4ebd01cd497c3500bdca331104391da272c12b3af"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "927835ebcbd9632e38af2c003ddfa69945791371263ab31c42640f81e7a2a71f"
+    }
+  }
+}

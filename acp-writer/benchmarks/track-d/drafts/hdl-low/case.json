@@ -1,0 +1,36 @@
+{
+  "case_id": "hdl-low",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "tuning",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "6248abb6e2e0737311e0614b4b8c1c035c6a7ad579c3275de717d3838c8fb31b"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "2b0a20909c8a6f7fef04473a0214ec4addc85121a901495dc0bedb2a6bb071de"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "bc9ed7219498cab9b7cb5e009b9ca2784781e7493e7187d4b0313edcf129c610"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "93ae3ddd2b56da715f5b00cd1152419a4c9c7ec566e9931f67622ce939f7a8e9"
+    },
+    "guideline": {
+      "path": "cpg-ingester/data/atp-iii-cholesterol-cpg.md",
+      "sha256": "911864237641cb3bbf8abf2a0bf17a1830b7677fe320e6d2f8002865ee8d6999"
+    },
+    "dmn": {
+      "path": "cpg-ingester/data/golden/hdl-cholesterol-classification.dmn",
+      "sha256": "82712f65c7b9541693a9a3a23a854236e618b5ef21b79ab0be1ba24849eea52c"
+    }
+  }
+}

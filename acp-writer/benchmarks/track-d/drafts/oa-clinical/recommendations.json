@@ -1,0 +1,14 @@
+{
+  "contract_version": "1.1",
+  "source_cpg": "nice-ng226",
+  "recommendations": [
+    {
+      "id": "nice-ng226-oa-clinical",
+      "source_cpg": "nice-ng226",
+      "section": "NG226 recommendations 1.1.1\u20131.1.2",
+      "title": "Clinical assessment of joint pain",
+      "content": "Clinical diagnosis without routine imaging fits adults aged at least 45 with activity-related pain and morning stiffness absent or lasting at most 30 minutes. Atypical features or another suspected cause can justify imaging.",
+      "recommendation_type": "diagnostic"
+    }
+  ]
+}

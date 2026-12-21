@@ -1,0 +1,14 @@
+{
+  "contract_version": "1.1",
+  "source_cpg": "nice-ng226",
+  "recommendations": [
+    {
+      "id": "nice-ng226-oa-exercise",
+      "source_cpg": "nice-ng226",
+      "section": "NG226 recommendations 1.3.1\u20131.3.3",
+      "title": "Exercise and adherence",
+      "content": "Offer individualized exercise. Supervision is optional. Explain possible early discomfort and the pain and function benefits of sustained participation.",
+      "recommendation_type": "lifestyle"
+    }
+  ]
+}

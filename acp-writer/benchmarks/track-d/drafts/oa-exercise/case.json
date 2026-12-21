@@ -1,0 +1,28 @@
+{
+  "case_id": "oa-exercise",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "tuning",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "01eaf0732a8a02ccc612ff746ac56b21b05528b31d3385630f1e3dc31214e030"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "866e02549f3a78478e5ba6d0848a75b8dafcc01d9663173f0e4fbe3c07c05ee8"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "1c9b77eb22d0a2d0212c33016af94b02b696b8cf21a6d08e090b843f4c6cd320"
+    }
+  }
+}

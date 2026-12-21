@@ -1,0 +1,100 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "postural-drop",
+        "birthDate": "1948-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "supine-systolic",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "subject": {
+          "reference": "Patient/postural-drop"
+        },
+        "code": {
+          "text": "supine systolic blood pressure"
+        },
+        "valueQuantity": {
+          "value": 142,
+          "unit": "mmHg"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "supine-diastolic",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "subject": {
+          "reference": "Patient/postural-drop"
+        },
+        "code": {
+          "text": "supine diastolic blood pressure"
+        },
+        "valueQuantity": {
+          "value": 84,
+          "unit": "mmHg"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "standing-systolic",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "subject": {
+          "reference": "Patient/postural-drop"
+        },
+        "code": {
+          "text": "standing systolic blood pressure"
+        },
+        "valueQuantity": {
+          "value": 130,
+          "unit": "mmHg"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "standing-diastolic",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "subject": {
+          "reference": "Patient/postural-drop"
+        },
+        "code": {
+          "text": "standing diastolic blood pressure"
+        },
+        "valueQuantity": {
+          "value": 74,
+          "unit": "mmHg"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Clinical history"
+        },
+        "valueString": "Dizziness on standing. Paired readings obtained supine then after two minutes standing. Takes antihypertensive medication, agent and dose unavailable.",
+        "subject": {
+          "reference": "Patient/postural-drop"
+        }
+      }
+    }
+  ]
+}

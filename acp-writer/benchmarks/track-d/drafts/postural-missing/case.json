@@ -1,0 +1,28 @@
+{
+  "case_id": "postural-missing",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "proposed-holdout",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "c3a1eaa545087efc8a9593ef12c266f9a2e72de4de0bc26fb0ab1a02482d7f43"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "621bcfc36098c719b29bd61e2ef32b1311a18a2e8fbf059e409064bd3506e70c"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "19b3e412844810d51d17e315322101c1231f46170d61e1a30ec43c251b02f98e"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "case_id": "crc-fit",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "tuning",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "fc1ecf8da8d909512c706a41a09c2917ec8ca8c4b715e031af6e0d5270ac85ba"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "1ffbe4f6f49a2486f034f975d6418282febc365b7603f83ee6b553788d1aeb7f"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "aa7c48f53edfbe79478b8a8b8ed0e17a9856e5e5dd2fe5f4c12ca27834fd049e"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "oa-clinical",
+        "birthDate": "1981-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Clinical history"
+        },
+        "valueString": "Activity-related knee pain with exactly 30 minutes of morning stiffness. No atypical features or suspicion of another diagnosis.",
+        "subject": {
+          "reference": "Patient/oa-clinical"
+        }
+      }
+    }
+  ]
+}

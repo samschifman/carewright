@@ -1,0 +1,46 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "gout-maintain",
+        "birthDate": "1967-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "urate",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "subject": {
+          "reference": "Patient/gout-maintain"
+        },
+        "code": {
+          "text": "Serum urate"
+        },
+        "valueQuantity": {
+          "value": 310,
+          "unit": "\u00b5mol/L"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Clinical history"
+        },
+        "valueString": "Stable gout on continuing urate-lowering therapy. Usual target already achieved and sustained, no tophi or recent flares.",
+        "subject": {
+          "reference": "Patient/gout-maintain"
+        }
+      }
+    }
+  ]
+}

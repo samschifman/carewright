@@ -1,0 +1,14 @@
+{
+  "contract_version": "1.1",
+  "source_cpg": "uspstf-crc-2021",
+  "recommendations": [
+    {
+      "id": "uspstf-crc-2021-offer",
+      "source_cpg": "uspstf-crc-2021",
+      "section": "Recommendation Summary, 45\u201349 (B)",
+      "title": "Offer screening",
+      "content": "Recommend colorectal screening for asymptomatic average-risk adults aged 45\u201349.",
+      "recommendation_type": "screening"
+    }
+  ]
+}

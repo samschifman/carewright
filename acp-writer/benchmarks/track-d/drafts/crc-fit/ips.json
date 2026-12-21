@@ -1,0 +1,28 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "crc-fit",
+        "birthDate": "1968-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Preventive visit history"
+        },
+        "valueString": "Asymptomatic, average colorectal cancer risk. No prior colorectal cancer, adenomas, inflammatory bowel disease, family history or hereditary syndrome. Never screened. Prefers home stool testing.",
+        "subject": {
+          "reference": "Patient/crc-fit"
+        }
+      }
+    }
+  ]
+}

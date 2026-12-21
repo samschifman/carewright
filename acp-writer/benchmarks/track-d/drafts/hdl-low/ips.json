@@ -1,0 +1,44 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "hdl-low",
+        "birthDate": "1982-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "hdl",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "coding": [
+            {
+              "system": "http://loinc.org",
+              "code": "2085-9",
+              "display": "HDL cholesterol"
+            }
+          ]
+        },
+        "valueQuantity": {
+          "value": 39,
+          "unit": "mg/dL",
+          "code": "mg/dL",
+          "system": "http://unitsofmeasure.org"
+        },
+        "note": [
+          {
+            "text": "Nonfasting specimen."
+          }
+        ],
+        "subject": {
+          "reference": "Patient/hdl-low"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "contract_version": "1.1",
+  "source_cpg": "uspstf-crc-2021",
+  "recommendations": [
+    {
+      "id": "uspstf-crc-2021-selective",
+      "source_cpg": "uspstf-crc-2021",
+      "section": "Recommendation Summary, 76\u201385 (C), Clinician Summary",
+      "title": "Selective screening",
+      "content": "Individualize screening at 76\u201385 using health, prior screening and preferences. Previously unscreened adults have greater potential benefit.",
+      "recommendation_type": "screening"
+    }
+  ]
+}

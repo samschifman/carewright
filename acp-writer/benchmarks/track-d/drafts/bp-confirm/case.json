@@ -1,0 +1,28 @@
+{
+  "case_id": "bp-confirm",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "tuning",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "2311cb392df30a928c5520526791f1251a1da53f5562f517ce6f00a434270634"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "7fe9b9771be5f1966209693255cec583bf3b7248685eab7abfffc8c5f42ac18f"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "818481e32643fee1bbd157539cc5b7351a17edaff6c4a17a10c3e9462a261ade"
+    }
+  }
+}

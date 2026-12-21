@@ -1,0 +1,28 @@
+{
+  "case_id": "gout-flare",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "tuning",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "2417bc98c025c2a51729a329cfee5dda6b9f58f9977b2de2fb6719ff5c58b909"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "38e2fa5dc61c82459770b329ffcafc7009f51ae986243efc033b35aede4b932e"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "39731f9ddbc00c81a1310242a587c37f48d079ace4edb433b81f8a0fcba16724"
+    }
+  }
+}

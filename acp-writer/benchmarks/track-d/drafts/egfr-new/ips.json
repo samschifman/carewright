@@ -1,0 +1,46 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "egfr-new",
+        "birthDate": "1965-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "egfr",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "subject": {
+          "reference": "Patient/egfr-new"
+        },
+        "code": {
+          "text": "Estimated glomerular filtration rate"
+        },
+        "valueQuantity": {
+          "value": 54,
+          "unit": "mL/min/1.73 m\u00b2"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Clinical history"
+        },
+        "valueString": "First reduced estimated GFR in a clinically stable outpatient. No prior trend or known CKD.",
+        "subject": {
+          "reference": "Patient/egfr-new"
+        }
+      }
+    }
+  ]
+}

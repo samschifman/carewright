@@ -1,0 +1,14 @@
+{
+  "contract_version": "1.1",
+  "source_cpg": "nice-ng136",
+  "recommendations": [
+    {
+      "id": "nice-ng136-postural-drop",
+      "source_cpg": "nice-ng136",
+      "section": "NG136 recommendations 1.1.6",
+      "title": "Postural pressure drop",
+      "content": "After at least one minute upright, a systolic fall of at least 20 or diastolic fall of at least 10 mmHg warrants cause and medication review, appropriate management and standing pressures subsequently. Consider specialist review if symptoms persist after causes are addressed.",
+      "recommendation_type": "monitoring"
+    }
+  ]
+}

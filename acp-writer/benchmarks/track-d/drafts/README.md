@@ -1,8 +1,26 @@
 # Additional Track D drafts
 
-Use the parent evaluator pin and contract 1.1. No outputs, scores or new runner registrations. Keep crc-fit, bp-confirm and hdl-low in tuning only. Reserve crc-selective and crc-disagreement for proposed holdout. They share a publication with tuning, so this tests new decisions within a guideline. Independent custodians should confirm no prior exposure before sealing. Never use their outputs for prompt selection.
+Use the parent evaluator pin and contract 1.1. No outputs, scores or new runner registrations.
+
+| Split | Cases | Decision tested |
+|---|---|---|
+| Tuning | crc-fit, bp-confirm, hdl-low | Screening, confirmation and independent lipid trigger |
+| Tuning | gout-flare, gout-titrate, gout-maintain | Timing after a flare, titration at target boundary, stable monitoring |
+| Tuning | oa-clinical, oa-exercise | Clinical diagnosis at both cutoffs and exercise adherence |
+| Proposed holdout | crc-selective, crc-disagreement | New decisions within a publication shared with tuning |
+| Proposed holdout | acr-69, acr-70, egfr-new | Confirmation boundary and acute versus longitudinal follow-up |
+| Proposed holdout | postural-missing, postural-drop | Collecting paired readings and acting on an isolated diastolic drop |
+
+These 15 drafts plus the original ATP III case give 16 cases. Keep the original in tuning. Reserve NG203 and NG136 in full. The postural cases share a clinical topic with bp-confirm but use a different publication and decision. Keep both ACR cases together and report their joint boundary result alongside individual findings. Report results by guideline and split. Related cases are correlated and this small purposive corpus cannot estimate general clinical performance.
+
+Public drafts are visible to prompt authors. Confirm exposure independently before sealing, exclude exposed cases from blinded claims and never select prompts using holdout results. Freeze the prompt, model, configuration and rubrics before evaluating the reserved cases.
 
 ## Source register
+
+- [NICE NG219 (2022)](https://www.nice.org.uk/guidance/ng219/chapter/Recommendations), 1.1.7 and 1.5.5–7, 1.5.15.
+- [NICE NG226 (2022)](https://www.nice.org.uk/guidance/ng226/chapter/Recommendations), 1.1.1–2 and 1.3.1–3.
+- [NICE NG203 (2021)](https://www.nice.org.uk/guidance/ng203/chapter/Recommendations), 1.1.12–13 and 1.3.6.
+- [NICE NG136 (2019, postural guidance amended 2023)](https://www.nice.org.uk/guidance/ng136/chapter/recommendations), 1.1.5–6.
 
 The linked sections in each rubric identify the frozen paraphrases. External publications are linked by edition and locator. Local hashes cover the actual inputs, not mutable web pages.
 

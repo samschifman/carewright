@@ -1,0 +1,28 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "oa-exercise",
+        "birthDate": "1959-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Clinical history"
+        },
+        "valueString": "Established knee osteoarthritis. Stairs are difficult. Stopped strengthening because of mild initial discomfort, now wants to resume at home.",
+        "subject": {
+          "reference": "Patient/oa-exercise"
+        }
+      }
+    }
+  ]
+}

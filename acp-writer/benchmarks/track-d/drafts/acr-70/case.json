@@ -1,0 +1,28 @@
+{
+  "case_id": "acr-70",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "proposed-holdout",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "ecd782b6a7068e11c0b3f6a0d57962aa0660bfd07d2fa6b9102aa88d9ab4a15a"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "edd5fd54f9f81e0ad034575759a99683484f0b6a255f29279c8ddbe7119f5995"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "f2ff6be4b347349fa5724d9bc41bbdbf746c03b6c138ed12b6f257101ceed52b"
+    }
+  }
+}

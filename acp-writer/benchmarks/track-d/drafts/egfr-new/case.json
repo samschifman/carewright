@@ -1,0 +1,28 @@
+{
+  "case_id": "egfr-new",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "proposed-holdout",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "b30276d8af3d6f94a2cfe9d423b061c56b956b03515162987c7270ba05896331"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "06c9c33f01bec3837665cb36f43b3e44d723935a144b9f5bb0537a6655d88a48"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "093dfbe629da6dc54872da3e5c23edad6ff728ce891949565c394bdffc3e393f"
+    }
+  }
+}

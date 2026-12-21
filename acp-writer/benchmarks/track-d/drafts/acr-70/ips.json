@@ -1,0 +1,46 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "acr-70",
+        "birthDate": "1971-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "acr",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "subject": {
+          "reference": "Patient/acr-70"
+        },
+        "code": {
+          "text": "Urine albumin to creatinine ratio"
+        },
+        "valueQuantity": {
+          "value": 70,
+          "unit": "mg/mmol"
+        }
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Clinical history"
+        },
+        "valueString": "First random urine ACR at a stable outpatient visit. No previous albuminuria or established kidney diagnosis.",
+        "subject": {
+          "reference": "Patient/acr-70"
+        }
+      }
+    }
+  ]
+}

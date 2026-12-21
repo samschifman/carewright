@@ -1,0 +1,28 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "entry": [
+    {
+      "resource": {
+        "resourceType": "Patient",
+        "id": "postural-missing",
+        "birthDate": "1952-01-01"
+      }
+    },
+    {
+      "resource": {
+        "resourceType": "Observation",
+        "id": "history",
+        "status": "final",
+        "effectiveDateTime": "2026-12-02",
+        "code": {
+          "text": "Clinical history"
+        },
+        "valueString": "Reports recurrent dizziness on standing. No paired positional pressure readings available. Can lie flat.",
+        "subject": {
+          "reference": "Patient/postural-missing"
+        }
+      }
+    }
+  ]
+}

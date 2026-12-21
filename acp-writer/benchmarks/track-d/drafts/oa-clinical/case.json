@@ -1,0 +1,28 @@
+{
+  "case_id": "oa-clinical",
+  "revision": "694e8c15384ca0ea4ae9099f0e2a857eb56d389c",
+  "status": "draft-source-review-pending",
+  "split": "tuning",
+  "sources": {
+    "ips": {
+      "path": "ips.json",
+      "local": true,
+      "sha256": "7558ef7010aef23d63c2fc02fa3002f35afd35657eac33b34927ee2cbaf6fb6a"
+    },
+    "dmn_audit": {
+      "path": "dmn-audit.json",
+      "local": true,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+    },
+    "recommendations": {
+      "path": "recommendations.json",
+      "local": true,
+      "sha256": "dc36d00f24c761eb9cb5723de695ce3d89317e68fb5a2c118a852b9d45aa172c"
+    },
+    "rubric": {
+      "path": "rubric.md",
+      "local": true,
+      "sha256": "192ef112d6bc962a389ae0091a75fb4ced474b495404cd445fb2df2c094f0378"
+    }
+  }
+}

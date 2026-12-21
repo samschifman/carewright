@@ -1,0 +1,37 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20211108/MODEL/" id="waking-average-target" name="Waking Average Target" namespace="https://redhat.com/cpg-to-acp/dmn/waking-average-target">
+  <inputData id="in0" name="Adult Age">
+    <description>Adult Age (years)</description>
+    <variable id="v0" name="Adult Age" typeRef="number"/>
+  </inputData>
+  <decision id="decision_waking-average-target" name="Waking Average Target">
+    <variable id="result" name="Waking Average Target" typeRef="string"/>
+    <informationRequirement id="ir0">
+      <requiredInput href="#in0"/>
+    </informationRequirement>
+    <decisionTable id="table_waking-average-target" hitPolicy="UNIQUE">
+      <input id="col0">
+        <inputExpression id="exp0" typeRef="number">
+          <text><![CDATA[Adult Age]]></text>
+        </inputExpression>
+      </input>
+      <output id="output" name="Target" typeRef="string"/>
+      <rule id="rule_1">
+        <inputEntry id="r1i0">
+          <text><![CDATA[< 80]]></text>
+        </inputEntry>
+        <outputEntry id="r1o">
+          <text><![CDATA["Below 135/85 mmHg"]]></text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_2">
+        <inputEntry id="r2i0">
+          <text><![CDATA[>= 80]]></text>
+        </inputEntry>
+        <outputEntry id="r2o">
+          <text><![CDATA["Below 145/85 mmHg"]]></text>
+        </outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

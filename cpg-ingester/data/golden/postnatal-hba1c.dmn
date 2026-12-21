@@ -1,0 +1,45 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20211108/MODEL/" id="postnatal-hba1c" name="Postnatal HbA1c" namespace="https://redhat.com/cpg-to-acp/dmn/postnatal-hba1c">
+  <inputData id="in0" name="HbA1c">
+    <description>HbA1c (mmol/mol)</description>
+    <variable id="v0" name="HbA1c" typeRef="number"/>
+  </inputData>
+  <decision id="decision_postnatal-hba1c" name="Postnatal HbA1c">
+    <variable id="result" name="Postnatal HbA1c" typeRef="string"/>
+    <informationRequirement id="ir0">
+      <requiredInput href="#in0"/>
+    </informationRequirement>
+    <decisionTable id="table_postnatal-hba1c" hitPolicy="UNIQUE">
+      <input id="col0">
+        <inputExpression id="exp0" typeRef="number">
+          <text><![CDATA[HbA1c]]></text>
+        </inputExpression>
+      </input>
+      <output id="output" name="Interpretation" typeRef="string"/>
+      <rule id="rule_1">
+        <inputEntry id="r1i0">
+          <text><![CDATA[< 39]]></text>
+        </inputEntry>
+        <outputEntry id="r1o">
+          <text><![CDATA["Low probability of current diabetes"]]></text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_2">
+        <inputEntry id="r2i0">
+          <text><![CDATA[[39..47]]]></text>
+        </inputEntry>
+        <outputEntry id="r2o">
+          <text><![CDATA["High risk of developing type 2 diabetes"]]></text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_3">
+        <inputEntry id="r3i0">
+          <text><![CDATA[>= 48]]></text>
+        </inputEntry>
+        <outputEntry id="r3o">
+          <text><![CDATA["Type 2 diabetes"]]></text>
+        </outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

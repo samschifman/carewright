@@ -238,3 +238,266 @@ corpora:
             expect: {Risk category: "CHD/CHD risk equivalent", "LDL goal": "<100 mg/dL"}
           - inputs: {Established CHD: false, Other Clinical Atherosclerotic Disease: false, Diabetes: false, Major Risk-Factor Count: 1, Ten-Year CHD Risk: 5}
             expect: {Risk category: "0-1 risk factor", "LDL goal": "<160 mg/dL"}
+
+  ng136:
+    source_cpg: data/nice-ng136.md
+    edition: '2026-02-26'
+    publisher: https://www.nice.org.uk/guidance/ng136/chapter/recommendations
+    publisher_html_sha256: a978409e351d6a084a7286a697703e380038d30f1bc63ead0fcd3bf40f105478
+    decisions:
+    - id: confirmation-fallback
+      name: Confirmation Fallback
+      golden: data/golden/confirmation-fallback.dmn
+      source_section:
+        heading: NICE NG136 recommendation 1.2.4
+        markdown_lines: 1-1
+      hit_policy: UNIQUE
+      inputs:
+      - name: ABPM Unsuitable
+        type: boolean
+        description: ABPM Unsuitable (boolean)
+      - name: ABPM Intolerable
+        type: boolean
+        description: ABPM Intolerable (boolean)
+      outputs:
+      - name: Offer
+        type: string
+      representative_inputs:
+      - case_id: ng136-confirmation-fallback-true-false
+        source_line: 1
+        inputs:
+          ABPM Unsuitable: true
+          ABPM Intolerable: false
+        expect:
+          Offer: HBPM
+        rationale: Unsuitability alone warrants offering HBPM.
+      - case_id: ng136-confirmation-fallback-true-true
+        source_line: 1
+        inputs:
+          ABPM Unsuitable: true
+          ABPM Intolerable: true
+        expect:
+          Offer: HBPM
+        rationale: Unsuitability alone warrants offering HBPM.
+      - case_id: ng136-confirmation-fallback-false-true
+        source_line: 1
+        inputs:
+          ABPM Unsuitable: false
+          ABPM Intolerable: true
+        expect:
+          Offer: HBPM
+        rationale: Inability to tolerate ABPM independently triggers HBPM.
+    - id: waking-average-target
+      name: Waking Average Target
+      golden: data/golden/waking-average-target.dmn
+      source_section:
+        heading: NICE NG136 recommendation 1.4.22
+        markdown_lines: 2-2
+      hit_policy: UNIQUE
+      inputs:
+      - name: Adult Age
+        type: number
+        description: Adult Age (years)
+      outputs:
+      - name: Target
+        type: string
+      representative_inputs:
+      - case_id: ng136-waking-average-target-79
+        source_line: 2
+        inputs:
+          Adult Age: 79
+        expect:
+          Target: Below 135/85 mmHg
+        rationale: Under 80 uses the lower waking average target.
+      - case_id: ng136-waking-average-target-80
+        source_line: 2
+        inputs:
+          Adult Age: 80
+        expect:
+          Target: Below 145/85 mmHg
+        rationale: The older group starts at 80 inclusive.
+      - case_id: ng136-waking-average-target-81
+        source_line: 2
+        inputs:
+          Adult Age: 81
+        expect:
+          Target: Below 145/85 mmHg
+        rationale: The older group starts at 80 inclusive.
+  ng3:
+    source_cpg: data/nice-ng3.md
+    edition: '2020-12-16'
+    publisher: https://www.nice.org.uk/guidance/ng3/chapter/recommendations
+    publisher_html_sha256: b72e34335414033941a0366019673db92b12e30efec23fd1ed135d4d24313f7b
+    decisions:
+    - id: gestational-diabetes-diagnosis
+      name: Gestational Diabetes Diagnosis
+      golden: data/golden/gestational-diabetes-diagnosis.dmn
+      source_section:
+        heading: NICE NG3 recommendation 1.2.8
+        markdown_lines: 1-1
+      hit_policy: UNIQUE
+      inputs:
+      - name: Fasting Plasma Glucose
+        type: number
+        description: Fasting Plasma Glucose (mmol/litre)
+      - name: Two Hour Plasma Glucose
+        type: number
+        description: Two Hour Plasma Glucose (mmol/litre)
+      outputs:
+      - name: Diagnosis
+        type: string
+      representative_inputs:
+      - case_id: ng3-gestational-diabetes-diagnosis-5.6-7.7
+        source_line: 1
+        inputs:
+          Fasting Plasma Glucose: 5.6
+          Two Hour Plasma Glucose: 7.7
+        expect:
+          Diagnosis: Gestational diabetes
+        rationale: Fasting at or above 5.6 suffices regardless of the two-hour result.
+      - case_id: ng3-gestational-diabetes-diagnosis-5.6-7.8
+        source_line: 1
+        inputs:
+          Fasting Plasma Glucose: 5.6
+          Two Hour Plasma Glucose: 7.8
+        expect:
+          Diagnosis: Gestational diabetes
+        rationale: Fasting at or above 5.6 suffices regardless of the two-hour result.
+      - case_id: ng3-gestational-diabetes-diagnosis-5.7-7.9
+        source_line: 1
+        inputs:
+          Fasting Plasma Glucose: 5.7
+          Two Hour Plasma Glucose: 7.9
+        expect:
+          Diagnosis: Gestational diabetes
+        rationale: Fasting at or above 5.6 suffices regardless of the two-hour result.
+      - case_id: ng3-gestational-diabetes-diagnosis-5.5-7.8
+        source_line: 1
+        inputs:
+          Fasting Plasma Glucose: 5.5
+          Two Hour Plasma Glucose: 7.8
+        expect:
+          Diagnosis: Gestational diabetes
+        rationale: Two-hour glucose meets 7.8 even though fasting is below threshold.
+      - case_id: ng3-gestational-diabetes-diagnosis-5.5-7.9
+        source_line: 1
+        inputs:
+          Fasting Plasma Glucose: 5.5
+          Two Hour Plasma Glucose: 7.9
+        expect:
+          Diagnosis: Gestational diabetes
+        rationale: Two-hour glucose meets 7.8 even though fasting is below threshold.
+    - id: postnatal-fasting-plasma-glucose
+      name: Postnatal Fasting Plasma Glucose
+      golden: data/golden/postnatal-fasting-plasma-glucose.dmn
+      source_section:
+        heading: NICE NG3 recommendation 1.6.12
+        markdown_lines: 2-2
+      hit_policy: UNIQUE
+      inputs:
+      - name: Fasting Plasma Glucose
+        type: number
+        description: Fasting Plasma Glucose (mmol/litre)
+      outputs:
+      - name: Interpretation
+        type: string
+      representative_inputs:
+      - case_id: ng3-postnatal-fasting-plasma-glucose-5.9
+        source_line: 2
+        inputs:
+          Fasting Plasma Glucose: 5.9
+        expect:
+          Interpretation: Low probability of current diabetes
+        rationale: Below 6.0 indicates low current probability.
+      - case_id: ng3-postnatal-fasting-plasma-glucose-6.0
+        source_line: 2
+        inputs:
+          Fasting Plasma Glucose: 6.0
+        expect:
+          Interpretation: High risk of developing type 2 diabetes
+        rationale: The stated high-risk band spans 6.0 through 6.9 at reported precision.
+      - case_id: ng3-postnatal-fasting-plasma-glucose-6.5
+        source_line: 2
+        inputs:
+          Fasting Plasma Glucose: 6.5
+        expect:
+          Interpretation: High risk of developing type 2 diabetes
+        rationale: The stated high-risk band spans 6.0 through 6.9 at reported precision.
+      - case_id: ng3-postnatal-fasting-plasma-glucose-6.9
+        source_line: 2
+        inputs:
+          Fasting Plasma Glucose: 6.9
+        expect:
+          Interpretation: High risk of developing type 2 diabetes
+        rationale: The stated high-risk band spans 6.0 through 6.9 at reported precision.
+      - case_id: ng3-postnatal-fasting-plasma-glucose-7.0
+        source_line: 2
+        inputs:
+          Fasting Plasma Glucose: 7.0
+        expect:
+          Interpretation: Likely type 2 diabetes
+        rationale: The upper band begins at 7.0 inclusive.
+      - case_id: ng3-postnatal-fasting-plasma-glucose-7.1
+        source_line: 2
+        inputs:
+          Fasting Plasma Glucose: 7.1
+        expect:
+          Interpretation: Likely type 2 diabetes
+        rationale: The upper band begins at 7.0 inclusive.
+    - id: postnatal-hba1c
+      name: Postnatal HbA1c
+      golden: data/golden/postnatal-hba1c.dmn
+      source_section:
+        heading: NICE NG3 recommendation 1.6.13
+        markdown_lines: 3-3
+      hit_policy: UNIQUE
+      inputs:
+      - name: HbA1c
+        type: number
+        description: HbA1c (mmol/mol)
+      outputs:
+      - name: Interpretation
+        type: string
+      representative_inputs:
+      - case_id: ng3-postnatal-hba1c-38
+        source_line: 3
+        inputs:
+          HbA1c: 38
+        expect:
+          Interpretation: Low probability of current diabetes
+        rationale: Below 39 indicates low current probability.
+      - case_id: ng3-postnatal-hba1c-39
+        source_line: 3
+        inputs:
+          HbA1c: 39
+        expect:
+          Interpretation: High risk of developing type 2 diabetes
+        rationale: The stated high-risk band spans 39 through 47 at reported precision.
+      - case_id: ng3-postnatal-hba1c-43
+        source_line: 3
+        inputs:
+          HbA1c: 43
+        expect:
+          Interpretation: High risk of developing type 2 diabetes
+        rationale: The stated high-risk band spans 39 through 47 at reported precision.
+      - case_id: ng3-postnatal-hba1c-47
+        source_line: 3
+        inputs:
+          HbA1c: 47
+        expect:
+          Interpretation: High risk of developing type 2 diabetes
+        rationale: The stated high-risk band spans 39 through 47 at reported precision.
+      - case_id: ng3-postnatal-hba1c-48
+        source_line: 3
+        inputs:
+          HbA1c: 48
+        expect:
+          Interpretation: Type 2 diabetes
+        rationale: The upper band begins at 48 inclusive.
+      - case_id: ng3-postnatal-hba1c-49
+        source_line: 3
+        inputs:
+          HbA1c: 49
+        expect:
+          Interpretation: Type 2 diabetes
+        rationale: The upper band begins at 48 inclusive.

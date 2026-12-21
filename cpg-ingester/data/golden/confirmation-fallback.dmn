@@ -1,0 +1,55 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20211108/MODEL/" id="confirmation-fallback" name="Confirmation Fallback" namespace="https://redhat.com/cpg-to-acp/dmn/confirmation-fallback">
+  <inputData id="in0" name="ABPM Unsuitable">
+    <description>ABPM Unsuitable (boolean)</description>
+    <variable id="v0" name="ABPM Unsuitable" typeRef="boolean"/>
+  </inputData>
+  <inputData id="in1" name="ABPM Intolerable">
+    <description>ABPM Intolerable (boolean)</description>
+    <variable id="v1" name="ABPM Intolerable" typeRef="boolean"/>
+  </inputData>
+  <decision id="decision_confirmation-fallback" name="Confirmation Fallback">
+    <variable id="result" name="Confirmation Fallback" typeRef="string"/>
+    <informationRequirement id="ir0">
+      <requiredInput href="#in0"/>
+    </informationRequirement>
+    <informationRequirement id="ir1">
+      <requiredInput href="#in1"/>
+    </informationRequirement>
+    <decisionTable id="table_confirmation-fallback" hitPolicy="UNIQUE">
+      <input id="col0">
+        <inputExpression id="exp0" typeRef="boolean">
+          <text><![CDATA[ABPM Unsuitable]]></text>
+        </inputExpression>
+      </input>
+      <input id="col1">
+        <inputExpression id="exp1" typeRef="boolean">
+          <text><![CDATA[ABPM Intolerable]]></text>
+        </inputExpression>
+      </input>
+      <output id="output" name="Offer" typeRef="string"/>
+      <rule id="rule_1">
+        <inputEntry id="r1i0">
+          <text><![CDATA[true]]></text>
+        </inputEntry>
+        <inputEntry id="r1i1">
+          <text><![CDATA[-]]></text>
+        </inputEntry>
+        <outputEntry id="r1o">
+          <text><![CDATA["HBPM"]]></text>
+        </outputEntry>
+      </rule>
+      <rule id="rule_2">
+        <inputEntry id="r2i0">
+          <text><![CDATA[false]]></text>
+        </inputEntry>
+        <inputEntry id="r2i1">
+          <text><![CDATA[true]]></text>
+        </inputEntry>
+        <outputEntry id="r2o">
+          <text><![CDATA["HBPM"]]></text>
+        </outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

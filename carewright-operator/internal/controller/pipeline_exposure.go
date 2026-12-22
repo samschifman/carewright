@@ -45,6 +45,8 @@ var (
 )
 
 type uiExposureSummary struct {
+	TLS     uiTLSState
+	Mode    string
 	Created bool
 	Ready   bool
 	URL     string
@@ -152,6 +154,8 @@ func reconcileUIExposure(
 	scheme *runtime.Scheme,
 	owner client.Object,
 	spec appsv1alpha1.ComponentSpec,
+	exposure appsv1alpha1.UIExposureSpec,
+	options uiExposureOptions,
 ) (uiExposureSummary, error) {
 	name := dependencyResourceName(owner.GetName(), "ui")
 	selector := pipelineComponentSelector(owner, "ui")
@@ -214,38 +218,22 @@ func reconcileUIExposure(
 		return uiExposureSummary{}, fmt.Errorf("reconcile UI Service: %w", err)
 	}
 
-	route := routeObject()
-	route.SetName(name)
-	route.SetNamespace(owner.GetNamespace())
-	_, err = controllerutil.CreateOrUpdate(ctx, k8sClient, route, func() error {
-		if route.GetResourceVersion() != "" && !metav1.IsControlledBy(route, owner) {
-			return fmt.Errorf("route %s/%s already exists and is not managed by CareWright", route.GetNamespace(), route.GetName())
-		}
-		setPipelineResourceLabels(route, owner, "ui")
-		route.Object["spec"] = map[string]any{
-			"to": map[string]any{
-				"kind":   "Service",
-				"name":   service.Name,
-				"weight": int64(100),
-			},
-			"port": map[string]any{"targetPort": "http"},
-			"tls": map[string]any{
-				"termination":                   "edge",
-				"insecureEdgeTerminationPolicy": "Redirect",
-			},
-			"wildcardPolicy": "None",
-		}
-		return controllerutil.SetControllerReference(owner, route, scheme)
-	})
+	tlsState, err := reconcileUICertificate(ctx, k8sClient, scheme, owner, exposure, options)
 	if err != nil {
-		return uiExposureSummary{}, fmt.Errorf("reconcile UI Route: %w", err)
+		return uiExposureSummary{}, err
+	}
+	endpoint, err := reconcileUIEndpoint(ctx, k8sClient, scheme, owner, exposure, options.RoutesAvailable)
+	if err != nil {
+		return uiExposureSummary{}, err
 	}
 
 	deploymentReady := deployment.Status.ObservedGeneration >= deployment.Generation && deployment.Status.AvailableReplicas > 0
 	return uiExposureSummary{
+		Mode:    exposure.Mode,
+		TLS:     tlsState,
 		Created: true,
-		Ready:   deploymentReady,
-		URL:     routeURL(route),
+		Ready:   deploymentReady && tlsState.Ready,
+		URL:     endpoint,
 	}, nil
 }
 
@@ -313,6 +301,7 @@ func setPipelineResourceLabels(object client.Object, owner client.Object, compon
 }
 
 func routeURL(route *unstructured.Unstructured) string {
+	desiredHost, _, _ := unstructured.NestedString(route.Object, "spec", "host")
 	ingress, _, _ := unstructured.NestedSlice(route.Object, "status", "ingress")
 	for _, item := range ingress {
 		entry, ok := item.(map[string]any)
@@ -320,7 +309,7 @@ func routeURL(route *unstructured.Unstructured) string {
 			continue
 		}
 		host, _, _ := unstructured.NestedString(entry, "host")
-		if host != "" {
+		if host != "" && (desiredHost == "" || desiredHost == host) {
 			return "https://" + host
 		}
 	}
@@ -328,12 +317,33 @@ func routeURL(route *unstructured.Unstructured) string {
 }
 
 func setUIExposureCondition(conditions *[]metav1.Condition, generation int64, exposure uiExposureSummary) {
+	setUITLSCondition(conditions, generation, exposure.TLS)
+	if exposure.TLS.Managed && !exposure.TLS.Ready {
+		meta.SetStatusCondition(conditions, metav1.Condition{Type: "Exposed", Status: metav1.ConditionFalse,
+			ObservedGeneration: generation, Reason: exposure.TLS.Reason, Message: "Waiting for managed UI TLS issuance and a valid serving Secret"})
+		meta.SetStatusCondition(conditions, metav1.Condition{Type: readyCondition, Status: metav1.ConditionFalse,
+			ObservedGeneration: generation, Reason: exposure.TLS.Reason, Message: "Managed UI TLS is not ready"})
+		return
+	}
 	condition := metav1.Condition{
 		Type:               "Exposed",
 		Status:             metav1.ConditionFalse,
 		ObservedGeneration: generation,
 		Reason:             "UIDeploymentPending",
 		Message:            "Waiting for the UI and BFF Deployments",
+	}
+	if exposure.Mode == exposureIngress {
+		if exposure.URL != "" {
+			condition.Reason = "IngressProgressing"
+			condition.Message = "The UI Ingress is configured; waiting for the UI and BFF Deployments"
+		}
+		if exposure.URL != "" && exposure.Ready {
+			condition.Status = metav1.ConditionTrue
+			condition.Reason = "IngressConfigured"
+			condition.Message = fmt.Sprintf("The UI and BFF are ready; HTTPS Ingress is configured for %s (controller, DNS and TLS must be verified separately)", exposure.URL)
+		}
+		meta.SetStatusCondition(conditions, condition)
+		return
 	}
 	if exposure.Created && exposure.URL == "" {
 		condition.Reason = "RoutePending"

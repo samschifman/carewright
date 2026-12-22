@@ -63,6 +63,7 @@ var _ = Describe("CPGIngester Controller", func() {
 		resource := &appsv1alpha1.CPGIngester{
 			ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"},
 			Spec: appsv1alpha1.CPGIngesterSpec{
+				Exposure:      &appsv1alpha1.UIExposureSpec{Mode: exposureIngress, Host: "pipeline.test", TLSSecretName: "pipeline-tls"},
 				Security:      &appsv1alpha1.PipelineSecuritySpec{ManagedSecrets: ptrTo(false), LocalCredentialFiles: ptrTo(false)},
 				Signing:       &appsv1alpha1.SecretSourceSpec{SecretRef: corev1.LocalObjectReference{Name: "ingester-signing"}},
 				PublicOrigin:  "https://ingester.test",
@@ -109,7 +110,7 @@ var _ = Describe("CPGIngester Controller", func() {
 		artifactProvider, _ := managedProvider(resource, "artifact", "", resource.Spec.ArtifactStore.Credentials)
 		serviceProvider, _ := managedProvider(resource, "service-tokens", "", resource.Spec.ServiceTokens)
 
-		reconciler := &CPGIngesterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		reconciler := &CPGIngesterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), exposureOptions: uiExposureOptions{}}
 		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: resourceKey})
 		Expect(err).NotTo(HaveOccurred())
 

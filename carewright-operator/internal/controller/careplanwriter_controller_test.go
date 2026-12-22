@@ -66,6 +66,7 @@ var _ = Describe("CarePlanWriter Controller", func() {
 		resource := &appsv1alpha1.CarePlanWriter{
 			ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"},
 			Spec: appsv1alpha1.CarePlanWriterSpec{
+				Exposure:        &appsv1alpha1.UIExposureSpec{Mode: exposureIngress, Host: "pipeline.test", TLSSecretName: "pipeline-tls"},
 				Security:        &appsv1alpha1.PipelineSecuritySpec{ManagedSecrets: ptrTo(false), LocalCredentialFiles: ptrTo(false)},
 				ServiceTokens:   &appsv1alpha1.ProviderSourceSpec{Type: "carewright-service-tokens", SecretRef: corev1.LocalObjectReference{Name: "service-tokens"}},
 				SessionSigning:  &appsv1alpha1.SecretSourceSpec{SecretRef: corev1.LocalObjectReference{Name: "session-key"}},
@@ -112,7 +113,7 @@ var _ = Describe("CarePlanWriter Controller", func() {
 		Expect(controllerutil.SetControllerReference(resource, stale, k8sClient.Scheme())).To(Succeed())
 		Expect(k8sClient.Create(ctx, stale)).To(Succeed())
 
-		reconciler := &CarePlanWriterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+		reconciler := &CarePlanWriterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), exposureOptions: uiExposureOptions{}}
 		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: resourceKey})
 		Expect(err).NotTo(HaveOccurred())
 

@@ -1,0 +1,51 @@
+# Test-only API fixture, not a cert-manager installation or issuer/controller.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: certificates.cert-manager.io
+spec:
+  group: cert-manager.io
+  names:
+    kind: Certificate
+    listKind: CertificateList
+    plural: certificates
+    singular: certificate
+  scope: Namespaced
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            apiVersion: {type: string}
+            kind: {type: string}
+            metadata: {type: object}
+            spec:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+              required: [secretName, issuerRef, dnsNames]
+              properties:
+                secretName: {type: string, minLength: 1}
+                dnsNames:
+                  type: array
+                  items: {type: string}
+                issuerRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string}
+                    kind: {type: string, enum: [Issuer, ClusterIssuer]}
+                    group: {type: string}
+                secretTemplate:
+                  type: object
+                  properties:
+                    labels:
+                      type: object
+                      additionalProperties: {type: string}
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+      subresources:
+        status: {}

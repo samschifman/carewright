@@ -78,6 +78,11 @@ type CPGLLMAnalysisComponentSpec struct {
 
 // CPGIngesterSpec defines the desired state of CPGIngester.
 type CPGIngesterSpec struct {
+	// Exposure configures browser-facing UI exposure. Auto preserves OpenShift
+	// Routes when available and uses HTTPS Ingress on other Kubernetes clusters.
+	// +optional
+	Exposure *UIExposureSpec `json:"exposure,omitempty"`
+
 	// Security configures generated application secrets and experimental local files.
 	// Application-key generation defaults to enabled; local credential files require explicit opt-in.
 	// +kubebuilder:default={}

@@ -68,7 +68,7 @@ var _ = Describe("Pipeline UI exposure", func() {
 			},
 		}
 
-		exposure, err := reconcileUIExposure(context.Background(), k8sClient, testScheme, owner, uiSpec)
+		exposure, err := reconcileUIExposure(context.Background(), k8sClient, testScheme, owner, uiSpec, appsv1alpha1.UIExposureSpec{Mode: exposureRoute}, uiExposureOptions{RoutesAvailable: true})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(exposure.Created).To(BeTrue())
 		Expect(exposure.Ready).To(BeFalse())
@@ -127,7 +127,7 @@ var _ = Describe("Pipeline UI exposure", func() {
 		}
 		Expect(k8sClient.Update(context.Background(), route)).To(Succeed())
 
-		exposure, err = reconcileUIExposure(context.Background(), k8sClient, testScheme, owner, uiSpec)
+		exposure, err = reconcileUIExposure(context.Background(), k8sClient, testScheme, owner, uiSpec, appsv1alpha1.UIExposureSpec{Mode: exposureRoute}, uiExposureOptions{RoutesAvailable: true})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(exposure.Ready).To(BeTrue())
 		Expect(exposure.URL).To(Equal("https://example-ui.apps.test.example"))
@@ -138,4 +138,41 @@ var _ = Describe("Pipeline UI exposure", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("cannot supply credentials"))
 	})
+
+	It("preserves externally added Ingress annotations without reconciliation churn", func() {
+		const namespace = "exposure-annotations-envtest"
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
+		ingester, writer := exposureTestPipelines(namespace)
+		for _, owner := range []client.Object{ingester, writer} {
+			Expect(k8sClient.Create(ctx, owner)).To(Succeed())
+			spec := *ingressExposure()
+			spec.Annotations = map[string]string{"example.test/user": "old"}
+			_, err := reconcileUIEndpoint(ctx, k8sClient, k8sClient.Scheme(), owner, spec, false)
+			Expect(err).NotTo(HaveOccurred())
+			key := client.ObjectKey{Name: dependencyResourceName(owner.GetName(), "ui"), Namespace: namespace}
+			ingress := &networkingv1.Ingress{}
+			Expect(k8sClient.Get(ctx, key, ingress)).To(Succeed())
+			ingress.Annotations["example.test/tooling"] = "external"
+			Expect(k8sClient.Update(ctx, ingress)).To(Succeed())
+			version := ingress.ResourceVersion
+
+			_, err = reconcileUIEndpoint(ctx, k8sClient, k8sClient.Scheme(), owner, spec, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, ingress)).To(Succeed())
+			Expect(ingress.ResourceVersion).To(Equal(version))
+			Expect(ingress.Annotations).To(HaveKeyWithValue("example.test/tooling", "external"))
+
+			spec.Annotations = nil
+			_, err = reconcileUIEndpoint(ctx, k8sClient, k8sClient.Scheme(), owner, spec, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, ingress)).To(Succeed())
+			Expect(ingress.Annotations).To(Equal(map[string]string{"example.test/tooling": "external"}))
+			version = ingress.ResourceVersion
+			_, err = reconcileUIEndpoint(ctx, k8sClient, k8sClient.Scheme(), owner, spec, false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, ingress)).To(Succeed())
+			Expect(ingress.ResourceVersion).To(Equal(version))
+		}
+	})
+
 })

@@ -31,6 +31,11 @@ the `carewright-minio`/`carewright-openai` OpenShell profiles. It prints
 the URLs and Secret references needed by the pipeline CRs. It does **not**
 install carewright-operator or create either pipeline CR.
 
+`ARTIFACT_STORE_BACKEND=auto` defaults to MinIO on both OpenShift and Kubernetes,
+so the command above matches the checked-in overlay without an override. ODF
+requires explicit opt-in and corresponding changes to both pipeline CRs; it has
+not yet been live-validated on OpenShift.
+
 The shell variables above configure this *bootstrap invocation*. They do not
 patch existing pipeline CRs. In particular, `LLM_ORIGIN` must be the bare URL
 origin (no `/v1` path), and its host and port must match both the OpenShell

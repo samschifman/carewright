@@ -145,18 +145,22 @@ def _drive_loop(item: dict, source_text: str, llm_config: dict, output_dir: str)
     return res
 
 
-def _execution_outputs(outputs: dict | None, decision_name: str) -> dict | None:
+@mlflow.trace(name="dmn_benchmark_execution_outputs")
+def _execution_outputs(outputs: dict | None, decision: dict) -> dict | None:
     """Flatten the engine's decision-shaped response for corpus expectations."""
     if not isinstance(outputs, dict):
         return None
-    nested = outputs.get(decision_name)
+    nested = outputs.get(decision["name"])
     if isinstance(nested, dict):
         return nested
+    declared = decision.get("outputs", [])
+    if nested is not None and isinstance(nested, (str, int, float, bool)) and len(declared) == 1:
+        return {declared[0]["name"]: nested}
     return outputs
 
 
 def _outputs_match(actual: dict | None, expected: dict) -> bool:
-    if actual is None or not isinstance(expected, dict):
+    if actual is None or not isinstance(expected, dict) or not expected:
         return False
     return all(key in actual
                and normalize_output(str(actual[key])) == normalize_output(str(value))
@@ -177,13 +181,25 @@ def _score_execution(res: CreatorResult, decision: dict, run_compile: bool) -> N
         inputs = representative.get("inputs", {})
         expected = representative.get("expect", {})
         result = compile_check(res.final_dmn, inputs)
-        actual = _execution_outputs(result.outputs, decision["name"])
-        matches = _outputs_match(actual, expected) if result.status == "COMPILE_OK" else False
+        executed = result.status == "COMPILE_OK" and result.http_status == 200
+        actual = _execution_outputs(result.outputs, decision) if executed else None
+        matches = executed and _outputs_match(actual, expected)
+        execution_status = result.status
+        if executed:
+            execution_status = "EXECUTION_OK"
+        elif result.status == "COMPILE_OK":
+            execution_status = "EXECUTION_FAIL"
         row = {
+            "case_id": representative.get("case_id"),
             "inputs": inputs,
             "expect": expected,
             "outputs": actual,
             "status": result.status,
+            "execution_status": execution_status,
+            "http_status": result.http_status,
+            "messages": result.messages,
+            "detail": result.detail,
+            "raw_outputs": result.outputs,
             "match": matches,
             "assumption": index in assumption_indices,
         }

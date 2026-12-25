@@ -140,7 +140,7 @@ def test_feel_entries_cover_lists_negation_combinations_and_functions():
     expressions = (
         '">= 18, [65..120]"',
         '"not(\"A\", \"B\")"',
-        '">= 18 and < 65"',
+        '"[18..65)"',
         '"contains(?, \"statin\") and (contains(?, \"bile acid\") '
         'or contains(?, \"nicotinic acid\"))"',
     )
@@ -152,6 +152,14 @@ def test_feel_entries_cover_lists_negation_combinations_and_functions():
     errors, _ = check_feel_entries(_root(invalid))
     assert any("unsupported FEEL unary test" in error for error in errors)
     assert any("string literal must be quoted" in error for error in errors)
+
+
+def test_feel_entries_reject_bare_combined_comparisons():
+    for expression in (">= 200 and < 240", "< 200 or >= 240"):
+        xml = VALID_DMN.replace(">= 18", expression)
+        errors, _ = check_feel_entries(_root(xml))
+        assert len(errors) == 1
+        assert f"unsupported FEEL unary test '{expression}'" in errors[0]
 
 
 def test_type_refs_accept_builtins_and_declared_item_definitions():

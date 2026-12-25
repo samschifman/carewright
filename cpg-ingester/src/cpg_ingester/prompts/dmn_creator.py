@@ -41,6 +41,12 @@ language (MODEL) namespace as the target namespace.
   do not use proprietary extensions.
 - Input entries use FEEL unary tests (e.g., >= 140, "Yes", true). Do NOT \
 repeat the variable name in the unary test.
+- Use a single interval for a bounded comparison, such as `[200..240)` for
+  an inclusive lower bound of 200 and an exclusive upper bound of 240.
+  Drools cannot evaluate bare comparisons joined with `and` or `or` in a
+  unary test. Use comma-separated tests for alternatives. Preserve source
+  endpoint inclusivity. Leave whitespace before the CDATA terminator after a
+  closing interval bracket, for example <text><![CDATA[[200..239] ]]></text>.
 - String output values must be quoted: "Start medication", not Start medication.
 - Boolean values are lowercase: true, false.
 - Wrap EVERY FEEL expression <text> body in a CDATA section, e.g. \
